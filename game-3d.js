@@ -14762,7 +14762,7 @@ const COPIONE_KEY = "palio.copioneCadute.v1";
 // cambiare). Dopo il 10° si torna al copione normale. Rovinosa = va giù anche il cavallo.
 // (Sostituisce la serie del 14/11: 7 Contrade al primo San Martino nei 3 palii successivi.)
 // Quinto campo "prime": cadono le prime in corsa, non le più esterne.
-const SCONTRI = Array.from({ length: 10 }, () => [["sm", 1, 8, "fuori", "prime"]]);
+const SCONTRI = [];   // spenti il 21/12 (Simone): solo le cadute del copione. Erano 10 × [["sm", 1, 8, "fuori", "prime"]]
 const SCONTRI_KEY = "palio.scontri.v5";   // v5 (16/11): 10 palii nuovi, col cumulo
 // CUMULO (Simone 16/11: «devi mettere proprio che cadono rovinosamente uno sopra
 // l'altro»). Negli scontri le 8 vanno giù tutte nello stesso punto: il primo caduto
