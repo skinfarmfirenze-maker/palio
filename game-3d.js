@@ -16,6 +16,9 @@ const NERBATA_COLPO_A = 0.42;      // frazione del gesto in cui la frusta arriva
 // di estrazione e tratta) che la coprirebbero dentro quelle funzioni.
 import { T as tr, linguaAttiva, impostaLingua, avviaTraduzione, traduciAlbero } from "./lingua.js";
 import { PUBBLICITA, offriSpot, spotDisponibile, azzeraSpotDelPalio, tastoSpot, spotVisti } from "./pubblicita.js";   // spot facoltativi
+import { apriStanza, entraStanza } from "./stanza.js";              // Palio con gli amici: il collegamento
+import { apriSceltaStanza, apriSala, mostraSorteggio, tastiArrivo, avvisoStanza, chiudiSchermateStanza } from "./stanza-ui.js";
+import { BIT, scriviFoto, leggiFoto, creaNastro } from "./stanza-foto.js";
 import { costruisciPalazzi } from "./palazzi-lab.js";               // cortina dei palazzi (chat grafica)
 // Attivi di DEFAULT (sostituiscono il vecchio fantino); disattivabili con ?fantino2=0.
 const USE_FANTINO2 = !/[?&]fantino2=0/.test(window.location.search);
@@ -207,12 +210,16 @@ const MOSSA_CAMPAGNA_MIN = 600, MOSSA_CAMPAGNA_MIN_ALTO = 1200;
 const MOSSA_CAMPAGNA_FORZA = 1770, MOSSA_CAMPAGNA_TETTO = 1790;
 const MOSSA_MIN_QUOTA = 0.6;
 function mossaDiCampagna() { return !!(state.campaign && state.campaign.active && !state.campaign.quick); }
+// Palio con gli amici: 10 minuti al massimo, 6 al minimo (Simone 24/12). A 9:30 si forza col campo
+// schierato, a 9:50 comunque: un amico fermo nel posto sbagliato non può tenere tutti lì.
+const STANZA_MOSSA_MIN = 360, STANZA_MOSSA_MAX = 570, STANZA_MOSSA_TETTO = 590;
 function mossaMinEff() {
+  if (state.stanza) return STANZA_MOSSA_MIN;
   if (mossaDiCampagna()) return state.mossaMinCamp || MOSSA_CAMPAGNA_MIN;
   if (state.provaDiretta) return MOSSA_MIN_DURATION;
   return MOSSA_MAX_DURATION * MOSSA_MIN_QUOTA;
 }
-function mossaMaxEff() { return mossaDiCampagna() ? MOSSA_CAMPAGNA_FORZA : MOSSA_MAX_DURATION; }
+function mossaMaxEff() { return state.stanza ? STANZA_MOSSA_MAX : mossaDiCampagna() ? MOSSA_CAMPAGNA_FORZA : MOSSA_MAX_DURATION; }
 // Attesa della rincorsa PRIMA di potersi lanciare, contata come tempo CUMULATIVO
 // col campo schierato ai canapi (state.rincorsaWait). NON si azzera quando il
 // Mossiere chiama "tutti fuori": la rincorsa è là fuori che aspetta comunque, e
@@ -3042,6 +3049,7 @@ function preloadPalioSounds() {
 // di sforare il tetto passando `cap` (usato solo per i 3 scoppi della vittoria = 0.7).
 const PALIO_VOL_CAP = 0.6;
 function playPalioSound(file, { volume = 0.55, stopAfter = 0, loop = false, cap = PALIO_VOL_CAP } = {}) {
+  if (inoltraSuono("playPalioSound", [file, { volume, stopAfter, loop, cap }])) return null;
   try {
     let a = __palioAudio[file];
     if (!a) { a = new Audio("suoni/" + file); __palioAudio[file] = a; }
@@ -3092,6 +3100,7 @@ function playNitrito(volume = 0.5) {
 }
 // Dissolvenza morbida di un suono già in riproduzione (senza aspettare stopAfter).
 function fadePalioSound(file, seconds = 0.5) {
+  if (inoltraSuono("fadePalioSound", [file, seconds])) return;
   const a = __palioAudio[file];
   if (!a || a.paused) return;
   if (a.__fadeTimer) { clearInterval(a.__fadeTimer); a.__fadeTimer = null; }
@@ -3119,6 +3128,7 @@ function fadeGaloppo(seconds = 2.4) { fadePalioSound(GALOPPO_FILE, seconds); }
 // __stopTimer, che scattano DOPO e possono rialzare il volume o riavviare una
 // dissolvenza su un suono che credevamo spento.
 function stopSuoniCorsa() {
+  if (inoltraSuono("stopSuoniCorsa", [])) return;
   [CROWD_BED_FILE, GALOPPO_FILE, "start.m4a"].forEach((file) => {
     const a = __palioAudio[file];
     if (!a) return;
@@ -3148,6 +3158,7 @@ const FINE_PRIMA_DEL_FINALE = 8.0;
 // START della mossa: parte FORTE e dopo 2s scende a volume normale. Vale anche
 // per la mossa falsa (i cavalli partono davvero, il pubblico esplode lo stesso).
 function playStartMossa() {
+  if (inoltraSuono("playStartMossa", [])) return;
   const a = playPalioSound("start.m4a", { volume: 1.0, stopAfter: 9 });
   if (!a) return;
   if (a.__calaTimer) { clearTimeout(a.__calaTimer); }
@@ -3162,6 +3173,7 @@ function playStartMossa() {
 // potenza: quello della MOSSA FALSA deve essere un COLPO FORTE che si sente
 // sopra tutto (prima a 0.55 spariva sotto il rumore della piazza).
 function playMortaretto(vol = 0.55) {
+  if (inoltraSuono("playMortaretto", [vol])) return;
   const ctx = state.audio.ctx;
   if (!ctx) return;
   const dur = 0.6;
@@ -3218,6 +3230,7 @@ function playColpoPalchi(vol = 0.7) {
 // FOLLA della Piazza: boato ("cheer"), applauso contenuto ("mild"), mormorio
 // freddo ("cold"). Rumore bianco inviluppato + passa-banda: niente file.
 function playCrowd(kind = "cheer") {
+  if (inoltraSuono("playCrowd", [kind])) return;
   const ctx = state.audio.ctx;
   if (!ctx) return;
   const dur = kind === "cheer" ? 2.4 : kind === "mild" ? 1.2 : 0.9;
@@ -3922,7 +3935,7 @@ function placeHorse(horse, time) {
   // giocatore alla mossa) seguono la tangente della pista. In ASSISTI il cavallo-
   // focus (rivale) è in autopilot: lo guida l'AI, quindi va orientato come un'AI
   // (tangente pista), NON con l'heading del giocatore (che resterebbe fermo/storto).
-  const useHeading = horse.player && !horse.autopilot && horse.heading !== undefined && (state.mode === "race" || state.mode === "finished");
+  const useHeading = diGiocatore(horse) && !horse.autopilot && horse.heading !== undefined && (state.mode === "race" || state.mode === "finished");
   // Beccheggio/rollio limitati: il movimento laterale dà solo un leggero
   // ondeggiamento (utile per "sculare" alla mossa) ma il cavallo resta sempre
   // dritto e robusto, non si corica mai fino a sparire.
@@ -4160,6 +4173,7 @@ function ensureDemoScene() {
 }
 
 function pickRaceContrade() {
+  if (state.stanza && state.stanza.sorte) return state.stanza.sorte.map((q) => CONTRADE.find((c) => c.id === q.contrada));
   const selected = state.selectedContrada || CONTRADE[0];
   // Se c'è stata l'ESTRAZIONE, corrono le 10 Contrade determinate lì (7 di
   // diritto + 3 sorteggiate, o 10 sorteggiate nello straordinario).
@@ -4184,12 +4198,14 @@ function pickRaceContrade() {
 function createEntrants() {
   removeRaceHorses();
   const entrants = pickRaceContrade();
-  state.horses = entrants.map((contrada, index) => createHorse(contrada, index, index === 0));
+  state.horses = entrants.map((contrada, index) => createHorse(contrada, index,
+    state.stanza && state.stanza.sorte ? state.stanza.sorte[index].guida === state.stanza.io : index === 0));
+  if (state.stanza && state.stanza.sorte) assegnaGuide();   // quali cavalli guidano gli amici
   // DOPO SAN MARTINO: garantiamo che ALMENO 6 su 10 restino ESTERNE (verso sinistra)
   // lungo il rettilineo del Palazzo, per poi CHIUDERE STRETTO il Casato. Marchiamo
   // 7 dei 9 AI come "casatoWide" (mescolati, così cambiano ogni palio).
   {
-    const ai = state.horses.filter((h) => !h.player);
+    const ai = state.horses.filter((h) => !diGiocatore(h));
     for (let i = ai.length - 1; i > 0; i -= 1) { const j = Math.floor(Math.random() * (i + 1)); const t = ai[i]; ai[i] = ai[j]; ai[j] = t; }
     ai.forEach((h, i) => { h.casatoWide = i < 7; });
     // ── CHI TAGLIA LE CURVE COME SI DEVE ──────────────────────────────────
@@ -4197,7 +4213,7 @@ function createEntrants() {
     // a sfiorare il colonnino, e dal Casato si esce ancora stretti — la fanno le
     // Contrade col fantino piu' bravo in curva. Le altre girano piu' larghe, che
     // e' anche il modo in cui si va fuori per superare o per parare.
-    const perCurva = state.horses.filter((h) => !h.player).slice()
+    const perCurva = state.horses.filter((h) => !diGiocatore(h)).slice()
       .sort((a, b) => ((b.jockey && b.jockey.curva) || 3) - ((a.jockey && a.jockey.curva) || 3));
     perCurva.forEach((h, i) => { h.tagliaCurva = i < AI_TAGLIANO_CURVA; });
   }
@@ -4486,6 +4502,7 @@ function openSettingsScreen() {
 }
 
 function openMenuScreen() {
+  if (state.stanza) lasciaStanza();
   state.mode = "menu";
   stopAllAudio();      // tornando al menu si toglie l'audio (riparte alla prossima gara)
   resetCampaign();     // tornare al menu chiude un'eventuale campagna
@@ -4514,6 +4531,7 @@ function openSelectScreen() {
 }
 
 function showMessage(text, seconds, tone = "") {
+  if (inoltraMessaggio(text, seconds, tone)) return;   // Palio con gli amici: era per un altro giocatore
   state.messageText = text;
   state.messageTimer = seconds;
   ui.message.textContent = text;
@@ -5007,18 +5025,20 @@ function renderAlboVittorie(a) {
 
 // Spinta laterale che il GIOCATORE sta esercitando ora: −1 (Q, sinistra),
 // +1 (P, destra), 0 se non spinge. Serve a capire se sta andando addosso a qualcuno.
-function controlsLateral() {
-  const c = getControls();
+function controlsLateral(cavallo) {
+  const c = getControls(cavallo);
   return (c.latRight ? 1 : 0) - (c.latLeft ? 1 : 0);
 }
 // Sterzata del giocatore: A = sinistra, L = destra. Girarsi CONTRO un vicino conta
 // come pressione tanto quanto lo spostamento laterale.
-function controlsTurn() {
-  const c = getControls();
+function controlsTurn(cavallo) {
+  const c = getControls(cavallo);
   return (c.right ? 1 : 0) - (c.left ? 1 : 0);
 }
 
-function getControls() {
+const NESSUN_COMANDO = { left: false, right: false, latLeft: false, latRight: false };
+function getControls(cavallo) {
+  if (cavallo && cavallo.remoto) return cavallo.comandi || NESSUN_COMANDO;   // Palio con gli amici: comandi arrivati dalla rete
   const g = state.gamepad || {};
   return {
     left: state.keys.has("KeyA") || state.touch.left || !!g.left,
@@ -5185,7 +5205,7 @@ function uiOnScreen(el) { return !!(el && el.getClientRects().length > 0); }
 function uiShown(el) { return uiOnScreen(el) && !el.disabled; }
 // Il "layer" UI in cima (dal più sopra verso il basso), dove cercare i pulsanti.
 function activeUILayer() {
-  const ids = ["gameTips", "finalitaScreen", "pwGate", "alboOverlay", "hvOverlay", "campaignOverlay", "palioChooser", "sfOverlay", "trattaHud", "estrHud"];
+  const ids = ["gameTips", "finalitaScreen", "pwGate", "stanzaOverlay", "stanzaArrivo", "alboOverlay", "hvOverlay", "campaignOverlay", "palioChooser", "sfOverlay", "trattaHud", "estrHud"];
   for (const id of ids) { const el = document.getElementById(id); if (uiOnScreen(el)) return el; }
   const scr = document.querySelector(".screen.active");
   if (uiOnScreen(scr)) return scr;
@@ -5266,7 +5286,7 @@ function ensureMenuHomeBtn() {
   b = document.createElement("button");
   b.id = "menuHomeBtn"; b.type = "button"; b.textContent = "‹ Menu";
   b.setAttribute("aria-label", "Torna al menu principale");
-  b.addEventListener("click", returnToMainMenu);
+  b.addEventListener("click", () => { if (confermaUscitaStanza()) returnToMainMenu(); });
   document.body.appendChild(b);
   return b;
 }
@@ -5485,9 +5505,10 @@ function getStaminaRateForHorse(horse, demandSpeed) {
   return baseRate + leaderPressure;
 }
 
-function adjustPlayerSpeed(delta) {
-  const player = getPlayer();
+function adjustPlayerSpeed(delta, cavallo) {
+  const player = cavallo || getPlayer();
   if (!player || player.finishTime || (state.mode !== "mossa" && state.mode !== "race")) return;
+  if (ospiteStanza()) ordineOspite({ k: "a", d: delta });
   const current = clamp(Math.round(player.speedSetting || 1), PLAYER_SPEED_MIN, ANDATURA_MAX);
   const next = clamp(current + delta, PLAYER_SPEED_MIN, ANDATURA_MAX);
   if (next === current) return;
@@ -5546,6 +5567,7 @@ function computeEstrazione(tipoId) {
 
 // Squilli dei Trombetti di Palazzo (sintesi: tromba = dente di sega filtrato).
 function playTrombetti(kind = "fanfare") {
+  if (inoltraSuono("playTrombetti", [kind])) return;
   const ctx = state.audio.ctx;
   if (!ctx) return;
   const note = (freq, t0, dur, gain = 0.055) => {
@@ -6508,6 +6530,11 @@ function openModeChooser() {
         c.append(z);
       }
       row.append(c);
+      row.append(col("Palio con gli amici", "Fino a 4, ognuno da casa sua: uno apre la stanza, gli altri entrano con il codice.", "#8a5a1c", () => {
+        const tetto = limitePaliiAttesaMs();
+        if (tetto > 0) { toastMsg(testoAttesaLimite(tetto), 5600); return; }
+        closeCampaignOverlay(); apriPalioConAmici();
+      }));
     }
     panel.append(k, t, row);
   });
@@ -9234,7 +9261,7 @@ function tierSpeedMult(horse) { return TIER_SPEED[horse.horseTier] || 1; }
 // — campi `palii` e `vinti` degli account — e si tara agendo su quegli ostacoli.
 // Alla rimozione del gate il dato reale era 333 vittorie su 7.857 palii = 4,24%.
 function playerThirdLapHandicap(horse) {
-  if (!horse.player) return 1;
+  if (!diGiocatore(horse)) return 1;
   // Handicap giocatore SEMPRE: −0,01 di velocità (era −0,02; Simone 12/11), oltre al deficit-stamina.
   // (Tolti il 12/11 su richiesta di Simone gli extra dell'ULTIMO GIRO: per fascia —
   // bono −0,03, bombolone −0,02 — e per andatura — 4 → −0,02, 5 → −0,03.)
@@ -9964,28 +9991,8 @@ function preparaProvaDiretta() {
   try { setupQuickEconomy(); } catch (e) { /* niente */ }
   campaignAutoHireAll();
 }
-function startMossa(fromTratta = false) {
-  ensureAudio();
-  if (state.audio.ctx && state.audio.ctx.state === "suspended") {
-    state.audio.ctx.resume();
-  }
-  clearConfetti();
-  // Se veniamo dalla TRATTA gli entranti (e l'abbinamento cavallo↔Contrada) sono
-  // già stati creati e sorteggiati: NON ricrearli. Altrimenti crea i 10 in gara.
-  if (!fromTratta) createEntrants();
-  if (!fromTratta && state.provaDiretta) preparaProvaDiretta();
-  // Alla mossa i fantini SONO in sella (dopo la tratta erano nascosti).
-  clearFallenRiders();   // via eventuali fantini caduti del palio precedente
-  tiraMinACavallo();     // quanti fantini restano in sella: si tira a ogni palio
-  state.staminaRecCd = 0;   // il recupero del fiato alla mossa riparte da zero
-  azzeraSpotDelPalio();     // gli spot facoltativi: due per palio, si riparte
-  state.staminaNervCd = 0;  // …e cosi' il consumo di chi si agita
-  state.horses.forEach((h) => {
-    if (h.group.userData.jockey) h.group.userData.jockey.visible = true;   // fantino di nuovo in sella
-    h.scosso = false; h.fallCd = 0;                                        // azzera lo stato "scosso" del palio prima
-    h.caduto = false; h.cadutoRoll = 0; h.cadutoMult = 1; h.cadutoTimer = 0;   // …e il "cavallo a terra"
-    if (h.player) h.autopilot = false;                                     // riprendi il controllo (lo spectate lo ri-attiva dopo)
-  });
+// Suoni, canapi e orologi di inizio mossa (staccati da startMossa: li usano anche gli amici in stanza).
+function preparaScenaMossa() {
   // Inizio del palio: prima l'INGRESSO in Piazza, poi il SUNTO (il campanone
   // della Torre) sopra la coda dell'ingresso.
   stopPalioSounds();
@@ -10027,6 +10034,30 @@ function startMossa(fromTratta = false) {
   state.ui.lastPlayerRank = null;
   state.ui.lastRankKey = "";
   state.ui.leaderboardTimer = 0;
+}
+function startMossa(fromTratta = false) {
+  ensureAudio();
+  if (state.audio.ctx && state.audio.ctx.state === "suspended") {
+    state.audio.ctx.resume();
+  }
+  clearConfetti();
+  // Se veniamo dalla TRATTA gli entranti (e l'abbinamento cavallo↔Contrada) sono
+  // già stati creati e sorteggiati: NON ricrearli. Altrimenti crea i 10 in gara.
+  if (!fromTratta) createEntrants();
+  if (!fromTratta && state.provaDiretta) preparaProvaDiretta();
+  // Alla mossa i fantini SONO in sella (dopo la tratta erano nascosti).
+  clearFallenRiders();   // via eventuali fantini caduti del palio precedente
+  tiraMinACavallo();     // quanti fantini restano in sella: si tira a ogni palio
+  state.staminaRecCd = 0;   // il recupero del fiato alla mossa riparte da zero
+  azzeraSpotDelPalio();     // gli spot facoltativi: due per palio, si riparte
+  state.staminaNervCd = 0;  // …e cosi' il consumo di chi si agita
+  state.horses.forEach((h) => {
+    if (h.group.userData.jockey) h.group.userData.jockey.visible = true;   // fantino di nuovo in sella
+    h.scosso = false; h.fallCd = 0;                                        // azzera lo stato "scosso" del palio prima
+    h.caduto = false; h.cadutoRoll = 0; h.cadutoMult = 1; h.cadutoTimer = 0;   // …e il "cavallo a terra"
+    if (diGiocatore(h) && !h.staccato) h.autopilot = false;                // riprendi il controllo (lo spectate lo ri-attiva dopo)
+  });
+  preparaScenaMossa();
   const sharedRaceStamina = randomInteger(STAMINA_MIN_ROLL, STAMINA_MAX_ROLL);
   // Estrazione a sorte delle poste al canapo (come nel Palio): permutazione
   // casuale fra tutte le contrade, giocatore compreso. Poste 0..8 = allineate
@@ -10055,7 +10086,7 @@ function startMossa(fromTratta = false) {
   // rincorsa inclusa). La posta del giocatore è pescata dal sacchetto; le altre
   // restano casuali. In "assisti" (autopilot) NON si tocca: tutto casuale.
   const playerIdx = state.horses.findIndex((h) => h.player && !h.autopilot);
-  if (playerIdx >= 0 && !state.provaDiretta) {   // in prova non si consuma il sacchetto
+  if (playerIdx >= 0 && !state.provaDiretta && !state.stanza) {   // in prova non si consuma il sacchetto
     const target = nextPlayerPost(state.horses.length);
     const holder = postOrder.indexOf(target);
     if (holder >= 0 && holder !== playerIdx) {
@@ -10105,7 +10136,7 @@ function startMossa(fromTratta = false) {
       horse.staminaBase = horse.staminaMax;      // base = stamina sorteggiata alla Tratta
     }
     horse.stamina = horse.staminaMax;
-    horse.effectiveSpeedLevel = horse.player ? getPlayerEffectiveSpeed(horse) : horse.speedLevel;
+    horse.effectiveSpeedLevel = diGiocatore(horse) ? getPlayerEffectiveSpeed(horse) : horse.speedLevel;
     horse.staminaLimited = false;
     horse.wasStaminaLimited = false;
     horse.speedPulse = 0;
@@ -10195,7 +10226,7 @@ function startMossa(fromTratta = false) {
     // tengono la loro posta invece di seguire il trambusto: sono messe bene e
     // conviene loro restare li' per provare a partire meglio, anche se poi
     // spesso la mossa sara' falsa lo stesso.
-    const pool = state.horses.filter((h) => !h.isRincorsa && !h.player && (h.postIndex ?? 9) > 1);
+    const pool = state.horses.filter((h) => !h.isRincorsa && !diGiocatore(h) && (h.postIndex ?? 9) > 1);
     for (let i = pool.length - 1; i > 0; i -= 1) { const jj = Math.floor(Math.random() * (i + 1)); const tmp = pool[i]; pool[i] = pool[jj]; pool[jj] = tmp; }
     const nAttori = 4 + Math.floor(Math.random() * 2);   // 4 o 5 Contrade
     pool.slice(0, nAttori).forEach((h, idx) => { h.chaosActor = true; h.chaosOffset = (idx * 5.3) % 21; });
@@ -10210,7 +10241,7 @@ function startMossa(fromTratta = false) {
   // svantaggio medio (−6) ma vincibile. Le AI restano com'erano.
   {
     const pl = getPlayer();
-    if (pl) {
+    if (pl && !state.stanza) {   // in stanza i giocatori veri partono alla pari
       let diffOff = state.difficulty === "easy" ? 8 : state.difficulty === "hard" ? -6 : 0;
       // La CAMPAGNA (non la veloce) è un filo più dura dell'esperto: malus extra.
       if (state.campaign && state.campaign.active && !state.campaign.quick) diffOff -= 3;
@@ -10229,7 +10260,7 @@ function startMossa(fromTratta = false) {
   {
     const rstr = (h) => ((h.jkMossa || 3) + (h.jkDifesa || 3) + (h.jkTerzo || 3)) * 100 + (h.staminaMax || 70);
     state.horses.forEach((h) => {
-      if (h.player) return;                       // il giocatore lo comandi tu
+      if (diGiocatore(h)) return;                 // il giocatore lo comandi tu
       const rivalMap = RIVALS[h.id] || {};
       let target = null, tk = -1;
       Object.keys(rivalMap).forEach((rid) => {
@@ -10520,6 +10551,7 @@ function startMossa(fromTratta = false) {
   // Alla mossa il giocatore parte a velocità 2 (fermo): da lì può muoversi
   // dentro i canapi (M avanti, Spazio indietro) o, se di rincorsa, caricare.
   if (playerHorse) playerHorse.speedSetting = 2;
+  state.horses.forEach((h) => { if (h.remoto) h.speedSetting = 2; });
   showScreen(null);
   setHudVisible(true);
   // NON si anticipa NULLA dell'estrazione: né la posta del giocatore né chi è di
@@ -10593,7 +10625,7 @@ function applicaFianca(h, tipo) {
   if (davanti) {
     h.fiancaTipo = "addosso"; h.fiancaMult = 0.96; h.fiancaTimer = 1.2;
     davanti.nervousnessCurrent = Math.min(1, (davanti.nervousnessCurrent || 0) + 0.12);
-    if (isHuman(h)) showMessage(`Scattato addosso ${preposizioneA(davanti)}`, 1.6, "danger");
+    if (isHuman(h)) perCavallo(h, () => showMessage(`Scattato addosso ${preposizioneA(davanti)}`, 1.6, "danger"));
     return;
   }
   h.fiancaTipo = tipo; h.fiancaMult = e.mult; h.fiancaTimer = e.durata;
@@ -10612,7 +10644,7 @@ function applicaFianca(h, tipo) {
     }
   }
   if (h.startQuality && h.startQuality !== "closed") h.startQuality = "clean";
-  if (isHuman(h)) { state.messageTimer = 0; showMessage(e.msg, 2.2, "good"); state.msgPartenzaFatto = true; }
+  if (isHuman(h)) perCavallo(h, () => { state.messageTimer = 0; showMessage(e.msg, 2.2, "good"); if (h.player) state.msgPartenzaFatto = true; });
 }
 // Forzare il canape con la F: stessa mossa falsa del 5 (stessi freni).
 // SCATTINO VISIBILE (Simone 11/11): chi preme F ai canapi si butta in avanti contro
@@ -10634,6 +10666,7 @@ function fiatoCanapeForzato(h) {
 }
 function scattino(h) { if (h) h.scattoT = SCATTINO_DURATA; }
 function scattinoVista(h) {
+  if (ospiteStanza()) return 0;   // è già nelle posizioni che arrivano
   let v = 0;
   if (state.mode === "mossa" && h.scattoT > 0) v += SCATTINO_AMPIEZZA * Math.sin(Math.PI * (1 - h.scattoT / SCATTINO_DURATA));
   // (il «balzo» al via non è più uno scivolamento avanti e indietro: scatta il corpo, cavallo-lab §9)
@@ -10647,8 +10680,10 @@ function fiancaForzaCanape(h) {
   state.forzaCanape = { h, t: FORZA_CANAPE_RITARDO };   // la mossa falsa parte dopo lo scattino
   return true;
 }
-function premiFianca() {
-  const p = getPlayer(); if (!p || p.finishTime) return;
+function momentoFianca() { return state.stanza && state.stanza.premuto != null ? state.stanza.premuto : state.tGioco || 0; }
+function premiFianca(cavallo) {
+  const p = cavallo || getPlayer(); if (!p || p.finishTime) return;
+  if (ospiteStanza()) { ordineOspite({ k: "f" }); return; }
   const now = performance.now() / 1000;
   if (state.mode === "mossa") {
     if (state.falseStartRunning) return;
@@ -10664,11 +10699,12 @@ function premiFianca() {
       p.fChiamata = true;               // al via parte come chi ha fiancato bene
       return;
     }
-    p.fPremuto = state.tGioco || 0;    // lo scattino arriva fra 2 s (fiancaTick)
+    p.fPremuto = momentoFianca();      // lo scattino arriva fra 2 s (fiancaTick)
     return;
   }
   if (state.mode === "race" && p.fPremuto == null && !p.fiancaTipo && !p.isRincorsa && state.viaA != null
-      && (state.tGioco || 0) - state.viaA <= FIANCA_BUONA_DOPO) {
+      && momentoFianca() - state.viaA <= FIANCA_BUONA_DOPO) {
+    if (momentoFianca() < state.viaA) { applicaFianca(p, "perfetta"); return; }   // amico: aveva premuto prima del via, l'ordine era in viaggio
     applicaFianca(p, "anticipo");   // entro 1,2 s dopo il verrocchino: +5%
   }
 }
@@ -10706,7 +10742,7 @@ function fiancaTick() {
     const p = getPlayer();
     state.msgPartenzaFatto = true;
     if (p && !p.isRincorsa && !p.fiancaTipo && p.fPremuto == null) {
-      state.messageTimer = 0; showMessage("Ti hanno lasciato ai canapi!", 2.2, "danger");
+      perCavallo(p, () => { state.messageTimer = 0; showMessage("Ti hanno lasciato ai canapi!", 2.2, "danger"); });
     }
   }
   state.horses.forEach((h) => {
@@ -10897,7 +10933,7 @@ function viaDaiCanapi() {
   // PRIMO GIRO DI PIAZZA: tutti max andatura 4; DUE AI a caso "contenute" a 3.
   // Dal secondo giro il tetto sparisce (3-4-5 liberi). Riassegnato a ogni partenza.
   state.horses.forEach((h) => { h.firstLapCap = 4; });
-  shuffleInPlace(state.horses.filter((h) => !h.player)).slice(0, 2).forEach((h) => { h.firstLapCap = 3; });
+  shuffleInPlace(state.horses.filter((h) => !diGiocatore(h))).slice(0, 2).forEach((h) => { h.firstLapCap = 3; });
 }
 
 function releaseRace() {
@@ -10910,13 +10946,13 @@ function releaseRace() {
     if (!h || h.isRincorsa) return;
     const arretrato = (h.mossaProgress ?? h.progress ?? 0) < MOSSA_FRONT_LIMIT - 4.5;
     const traverso = Math.abs(h.mossaTurn || 0) > 0.9;
-    if (arretrato || traverso) daiAvvertimento(h, arretrato ? "partenza fuori posizione" : "girata al canape");
+    if ((arretrato || traverso) && !state.stanza) daiAvvertimento(h, arretrato ? "partenza fuori posizione" : "girata al canape");
   });
   // Le squalifiche pendenti erano per QUESTO palio: da qui in poi sono scontate.
-  scontaSqualifiche();
+  if (!state.stanza) scontaSqualifiche();
   chiudiAstaRincorsa();                                    // aggiudica l'asta e rimborsa i blocchi non onorati
   const oldAsta = document.getElementById("astaPanel"); if (oldAsta) oldAsta.remove();
-  recordPalioRun();                                        // +1 al totale palii corsi (globale)
+  perCavallo(getPlayer(), recordPalioRun);                 // +1 al totale palii corsi (globale)
   // NIENTE "gate di favore". Prima, in una piccola frazione dei palii, al giocatore
   // venivano tolti tutti gli handicap: la percentuale di vittorie usciva da quel
   // sorteggio, non dalla corsa. Ora gli ostacoli valgono SEMPRE e allo stesso modo,
@@ -10927,7 +10963,7 @@ function releaseRace() {
   // autopilot): è il suo modo di correre che vogliamo far imparare alle AI.
   {
     const p = getPlayer();
-    const registro = !!(p && !p.autopilot && (state.soloAllenamento || isMarioRossi(getAccount())));
+    const registro = !!(p && !p.autopilot && !state.stanza && (state.soloAllenamento || isMarioRossi(getAccount())));
     state.tracciaCorsa = registro ? new Array(tracciaSlotTotali()).fill(null) : null;
     state.tracciaSoloSomme = state.soloAllenamento ? new Array(tracciaSlotTotali()).fill(0) : null;
     state.tracciaSoloConti = state.soloAllenamento ? new Array(tracciaSlotTotali()).fill(0) : null;
@@ -11292,6 +11328,7 @@ function updateFalseStartRunout(dt, time) {
 // Rimette il campo nel tondino dopo il falso avvio: STESSO ordine di richiamo,
 // STESSA rincorsa; la mossa riparte e sale il nervosismo.
 function resetMossaAfterFalsa() {
+  if (state.stanza) state.horses.forEach(rimettiInSella);   // tutte e dieci, prima di azzerare «scosso»
   (state.callOrder || []).forEach((h) => {
     h.called = false;
     h.entering = false; h.enterPhase = undefined; h.mossaTurn = 0; h.behaviorState = "idle";
@@ -11378,7 +11415,9 @@ function triggerTuttiFuori() {
 // E NON è in autopilot. In ASSISTI il cavallo-focus è player ma autopilot: va
 // trattato come un'AI in tutta la mossa. In gara normale nessuno è autopilot,
 // quindi isHuman ≡ player (comportamento invariato).
-function isHuman(horse) { return !!(horse && horse.player && !horse.autopilot); }
+function isHuman(horse) { return !!(horse && (horse.player || horse.remoto) && !horse.autopilot); }
+// Cavallo di un giocatore vero, anche se in questo momento lo porta il computer (remoto = amico collegato).
+function diGiocatore(horse) { return !!(horse && (horse.player || horse.remoto)); }
 
 // ── CAPRICCI: orologio e scelta dello strattone (cavalli ai canapi E rincorsa) ──
 // Aggiorna capT/capLeft/capVP/capVL/capTurn del cavallo; chi lo chiama decide come
@@ -11552,7 +11591,8 @@ function updateMossa(dt, time) {
       // Niente scivolata automatica: il GIOCATORE guida da subito (0), l'AI cammina
       // fin lì da sola (fino a 8s di margine, si azzera appena arrivata).
       rin.revealTimer = isHuman(rin) ? 0 : 8;
-      showMessage(isHuman(rin) ? "Sei tu la RINCORSA!" : `Rincorsa: ${rin.name}!`, 2.4, "good");
+      if (state.stanza) annunciaRincorsa(rin);
+      else showMessage(isHuman(rin) ? "Sei tu la RINCORSA!" : `Rincorsa: ${rin.name}!`, 2.4, "good");
     }
   }
   if (state.mossaPhase === "tension") state.tensionTimer = (state.tensionTimer || 0) + dt;
@@ -11644,7 +11684,7 @@ function updateMossa(dt, time) {
             showMessage(`Il Mossiere richiama ${fuori.name}`, 1.6); fuori.recallTimer = 3.0; state.recallCd = 12.0;
             // Il Mossiere tiene il conto: al terzo richiamo scatta l'avvertimento.
             fuori.richiami = (fuori.richiami || 0) + 1;
-            if (fuori.richiami >= RICHIAMI_PER_AVVISO) daiAvvertimento(fuori, "tre richiami del Mossiere");
+            if (fuori.richiami >= RICHIAMI_PER_AVVISO && !state.stanza) daiAvvertimento(fuori, "tre richiami del Mossiere");
           }
         }
       }
@@ -11654,7 +11694,6 @@ function updateMossa(dt, time) {
     }
   }
 
-  const controls = getControls();
   state.horses.forEach((horse) => {
     horse.prevProgress = horse.progress;
   });
@@ -11736,7 +11775,7 @@ function updateMossa(dt, time) {
         horse.speedLevel = 3.6;                           // trotto più deciso mentre entra
         if (dist < 0.5) {
           horse.enterPhase = 1; horse.enterTimer = 0;
-          if (isHuman(horse)) showMessage("Entra nei canapi e piazzati!  A/L gira · Q/P lato · M avanti", 3.2, "good");
+          if (isHuman(horse)) perCavallo(horse, () => showMessage("Entra nei canapi e piazzati!  A/L gira · Q/P lato · M avanti", 3.2, "good"));
         }
         return;
       }
@@ -11785,6 +11824,7 @@ function updateMossa(dt, time) {
       // VELOCITÀ (andatura) lo fa muovere nella direzione in cui è girato —
       // 1 = indietro, 2 = fermo, 3..5 = avanti. Così ci si va addosso e si scula
       // per farsi spazio. Niente scambi di posto (la calca sotto lo impedisce).
+      const controls = getControls(horse);
       const turnInput = (controls.left ? 1 : 0) - (controls.right ? 1 : 0);
       // ROTAZIONE LIBERA A 360°: ci si gira come si vuole (nessun limite ±90°, nessuna
       // restrizione dai vicini). Wrap in [-π, π] così l'angolo non cresce all'infinito.
@@ -12514,7 +12554,7 @@ function updateMossa(dt, time) {
     // (niente scritta sui 5 minuti scaduti: la rincorsa parte e basta)
   }
   // Campagna: tetto dei 15 minuti, anche se la fila non è schierata.
-  if (mossaDiCampagna() && state.mossaTimer >= MOSSA_CAMPAGNA_TETTO && !(state.forcedStartWindow > 0)) {
+  if (((mossaDiCampagna() && state.mossaTimer >= MOSSA_CAMPAGNA_TETTO) || (state.stanza && state.mossaTimer >= STANZA_MOSSA_TETTO)) && !(state.forcedStartWindow > 0)) {
     state.forcedStartWindow = 10;
   }
   if (state.forcedStartWindow > 0) {
@@ -12583,7 +12623,7 @@ function updateRincorsa(rincorsa, dt) {
     // 3..5=avanti), Q/P danno uno strafe laterale puro. Così ci si prende la rincorsa
     // da dove si vuole dietro il canape.
     const andatura = clamp(Math.round(rincorsa.speedSetting || 2), PLAYER_SPEED_MIN, ANDATURA_MAX);
-    const c = getControls();
+    const c = getControls(rincorsa);
     const turnInput = (c.left ? 1 : 0) - (c.right ? 1 : 0);
     let hd = (rincorsa.mossaTurn || 0) + turnInput * dt * 2.6;
     hd = Math.atan2(Math.sin(hd), Math.cos(hd));   // wrap 360°
@@ -12763,7 +12803,7 @@ function updateRincorsa(rincorsa, dt) {
         // rincorsa fiancava da sola, senza che il giocatore avesse deciso niente.
         // Ora nessun automatismo lancia la TUA rincorsa: la sola eccezione e' lo
         // scadere del tempo, che apre la finestra di partenza forzata.
-        const decidiTu = !!rincorsa.player && !(state.forcedStartWindow > 0);
+        const decidiTu = diGiocatore(rincorsa) && !rincorsa.staccato && !(state.forcedStartWindow > 0);
         rincorsa.wantsToEnter = rincorsa.wantsToEnter
           || (!decidiTu && (((goodEntry || fiancata) && !rivalBloccaVia) || mistake || chiamataA5));
       }
@@ -12956,7 +12996,7 @@ function computeStartQuality(horse) {
 // La visibilità del div è gestita da renderRincorsaMiniCam().
 function updateRincorsaWatcher(rincorsa) {
   // Niente mini-cam finché la rincorsa non è scoperta (altrimenti si svelerebbe).
-  if (!rincorsa || isHuman(rincorsa) || state.mode !== "mossa" || !rincorsa.revealed) return;
+  if (!rincorsa || (rincorsa.player && isHuman(rincorsa)) || state.mode !== "mossa" || !rincorsa.revealed) return;
 
   const score = evaluateRincorsaEntry(rincorsa, state.horses, state.mossaTimer);
   const tensionTime = Math.max(0, state.mossaTimer - 2.5);
@@ -13034,7 +13074,7 @@ function mostraCartello(testo, secondi = 2) {
 function updateRincorsaHud(rincorsa) {
   const el = document.getElementById("rincorsaHud");
   if (!el) return;
-  const active = !!(rincorsa && isHuman(rincorsa) && state.mode === "mossa" && rincorsa.revealed);
+  const active = !!(rincorsa && rincorsa.player && isHuman(rincorsa) && state.mode === "mossa" && rincorsa.revealed);   // solo sullo schermo di chi è di rincorsa
   el.classList.toggle("visible", active);
   if (!active) return;
   const score = evaluateRincorsaEntry(rincorsa, state.horses, state.mossaTimer);
@@ -13185,8 +13225,9 @@ function sfavoritaTra(a, b) {
 // NERBATA DA TELEFONO: il giocatore tocca il tasto NERBO → colpisce verso il
 // rivale più vicino (sceglie il lato da solo, così basta un tasto). Se non c'è
 // nessuno accanto, colpisce verso il lato in cui sta sterzando (default destra).
-function playerTouchNerbata() {
-  const pl = state.horses.find((h) => isHuman(h));
+function playerTouchNerbata(cavallo) {
+  if (ospiteStanza()) { ordineOspite({ k: "nt" }); return; }
+  const pl = cavallo || state.horses.find((h) => h.player && isHuman(h));
   if (!pl || pl.scosso || pl.caduto) return;
   if (state.mode !== "race" && state.mode !== "mossa") return;
   const phase = state.mode === "mossa" ? "mossa" : "race";
@@ -13205,7 +13246,7 @@ function playerTouchNerbata() {
     const side = Math.sign((target.lane || 0) - (pl.lane || 0)) || 1;
     tiraNerbata(pl, side, phase, target);   // colpisce DIRETTAMENTE la più vicina
   } else {
-    const c = getControls();
+    const c = getControls(pl);
     tiraNerbata(pl, c.right ? 1 : (c.left ? -1 : 1), phase);   // nessuno vicino: colpo verso lo sterzo
   }
 }
@@ -13215,6 +13256,7 @@ function playerTouchNerbata() {
 // forcedTarget (opzionale): bersaglio già scelto (usato dal tasto touch, che mira
 // automaticamente alla contrada più vicina) → salta la ricerca per lato.
 function tiraNerbata(attacker, side, phase, forcedTarget = null) {
+  if (ospiteStanza()) { if (attacker && attacker.player) ordineOspite({ k: "n", s: side }); return false; }
   if (!puoNerbare(attacker)) return false;
   if ((attacker.nerbataCd || 0) > 0) return false;
   if ((attacker.nerbate ?? NERBATE_MAX) <= 0) return false;
@@ -13369,8 +13411,8 @@ function resolveMossaCrowd(dt) {
         // AI con shoveDir). Va calcolato PRIMA della separazione: chi spinge di
         // proposito TIENE la posta e scaccia l'altro (bonus di forza ×3), così la
         // spinta si sente davvero invece di dividersi 50/50 e non spostare nessuno.
-        const premeBack = isHuman(back) ? (controlsLateral() || controlsTurn() || 0) : (back.shoveDir || 0);
-        const premeFront = isHuman(front) ? (controlsLateral() || controlsTurn() || 0) : (front.shoveDir || 0);
+        const premeBack = isHuman(back) ? (controlsLateral(back) || controlsTurn(back) || 0) : (back.shoveDir || 0);
+        const premeFront = isHuman(front) ? (controlsLateral(front) || controlsTurn(front) || 0) : (front.shoveDir || 0);
         const backSpinge = premeBack && Math.sign(premeBack) === Math.sign(front.lane - back.lane);
         const frontSpinge = premeFront && Math.sign(premeFront) === Math.sign(back.lane - front.lane);
         // MUSO ADDOSSO (cavallo-lab §6/§7): chi spinge di proposito porta il muso
@@ -13380,7 +13422,7 @@ function resolveMossaCrowd(dt) {
         // Il GIOCATORE che spinge con DUE comandi nello stesso verso (Q/P di lato +
         // A/L girandosi contro: es. P+L) spinge PIÙ FORTE che con uno solo (Simone
         // 9/11): ×SPINTA_DOPPIA invece di ×3.
-        const doppia = (h, verso) => isHuman(h) && controlsLateral() === verso && controlsTurn() === verso;
+        const doppia = (h, verso) => isHuman(h) && controlsLateral(h) === verso && controlsTurn(h) === verso;
         // E conta l'ANDATURA (Simone 9/11): spingere a 4 vale più che a 3.
         const andaturaSpinta = (h) => {
           if (!isHuman(h)) return 1;
@@ -13622,8 +13664,8 @@ function recordPlayerLine(player) {
   state.idealSpeed[bk] = ema(state.idealSpeed[bk], player.travelSpeed || 0);
 }
 
-function updatePlayer(dt, time) {
-  const player = getPlayer();
+function updatePlayer(dt, time, cavallo) {
+  const player = cavallo || getPlayer();
   if (!player) return;
   if (player.autopilot) return;   // ASSISTI (campagna): il cavallo-focus lo guida updateAiHorse
   if (player.finishTime) {
@@ -13664,7 +13706,7 @@ function updatePlayer(dt, time) {
     player.giraAlVia = false;
   }
 
-  const controls = getControls();
+  const controls = getControls(player);
   const left = controls.left;
   const right = controls.right;
   const steeringInput = left || right;
@@ -13819,7 +13861,7 @@ function updatePlayer(dt, time) {
   // Prima la chiamata stava dentro il blocco «urto sullo steccato»: si registrava
   // solo quando toccavi un muro, e la traccia restava quasi vuota (palii da solo
   // mai salvati, «troppo corto»).
-  registraPuntoTraccia(player);
+  if (player.player) registraPuntoTraccia(player);
   placeHorse(player, time);
 
   if (player.progress >= track.length * FINISH_LAPS && !player.finishTime) {
@@ -13851,11 +13893,11 @@ function updateAiHorse(horse, dt, time) {
   // In gara il cavallo del giocatore lo guida updatePlayer. MA a palio FINITO
   // (mode "finished") lo lasciamo correre in autopilota così non si ferma sul
   // posto: prosegue galoppando fino in fondo, anche sullo sfondo dei risultati.
-  if (horse.player && !horse.autopilot && state.mode !== "finished") return;   // autopilot (ASSISTI): guidato come un'AI
+  if (isHuman(horse) && state.mode !== "finished") return;   // autopilot (ASSISTI): guidato come un'AI
   if (horse.launching) return; // ritardo di reazione individuale al via
   // Partito storto: si raddrizza per gradi galoppando (~1.5s), non di scatto.
   if (horse.raceTurn && !horse.caduto) horse.raceTurn *= Math.max(0, 1 - dt * 1.1);   // a terra resta girato dove andava
-  const player = getPlayer();
+  const player = state.stanza ? giocatorePiuVicino(horse) : getPlayer();
   // ── AI: NERBATA IN GARA. Con munizioni e cadenza pronta, ogni tanto (in base
   // all'AGGRESSIVITÀ del fantino) frusta un cavallo accanto per rallentarlo —
   // molto più spesso se è un RIVALE. Stessa arma/regole del giocatore.
@@ -14383,6 +14425,21 @@ function updateAiHorse(horse, dt, time) {
 
 // (Le collisioni di gara sono in resolveHorsePair/resolveRaceCollisions.)
 
+function sfumaCanapoPosteriore(dt) {
+  if (state.canapiDropTimer > 0) {
+    state.canapiDropTimer -= dt;
+    const group = state.canapiPosteriore;
+    if (group && group.visible) {
+      if (state.canapiDropTimer <= 0.8) {
+        const fade = clamp(state.canapiDropTimer / 0.8, 0, 1);
+        group.traverse((obj) => {
+          if (obj.material && obj.material.transparent) obj.material.opacity = fade;
+        });
+      }
+      if (state.canapiDropTimer <= 0) group.visible = false;
+    }
+  }
+}
 function updateRace(dt, time) {
   state.raceClock += dt;
   recordReplayFrame(dt);   // registra le posizioni per il replay dell'ultimo giro
@@ -14471,19 +14528,7 @@ function updateRace(dt, time) {
   });
 
   // ── Dissolvenza del canapo posteriore (verrocchino) dopo 5s ────────────
-  if (state.canapiDropTimer > 0) {
-    state.canapiDropTimer -= dt;
-    const group = state.canapiPosteriore;
-    if (group && group.visible) {
-      if (state.canapiDropTimer <= 0.8) {
-        const fade = clamp(state.canapiDropTimer / 0.8, 0, 1);
-        group.traverse((obj) => {
-          if (obj.material && obj.material.transparent) obj.material.opacity = fade;
-        });
-      }
-      if (state.canapiDropTimer <= 0) group.visible = false;
-    }
-  }
+  sfumaCanapoPosteriore(dt);
 
   state.horses.forEach((h) => { if (h.mossaModTimer > 0) h.mossaModTimer -= dt; if (h.fiancaTimer > 0) h.fiancaTimer -= dt; });   // asta: scala i boost/malus temporanei della mossa
   const preRanking = getRanking();
@@ -14500,7 +14545,8 @@ function updateRace(dt, time) {
   const nP = preRanking.length;
   state.lastBoostIds = nP >= 2 ? [preRanking[nP - 1].id, preRanking[nP - 2].id] : [];
   state.ultime3Ids = preRanking.slice(Math.max(0, nP - 3)).map((h) => h.id);   // +0,01 fisso alle ultime tre
-  updatePlayer(dt, time);
+  if (state.stanza) state.horses.forEach((h) => { if (diGiocatore(h)) perCavallo(h, () => updatePlayer(dt, time, h)); });
+  else updatePlayer(dt, time);
   state.horses.forEach((horse) => updateAiHorse(horse, dt, time));
   resolveRaceCollisions(dt);
   // ── MOLLE RIMOSSE (richiesta utente): niente più richiami elastici del primo
@@ -14598,7 +14644,7 @@ function updateRace(dt, time) {
     presentVictory();
   }
 
-  updateRaceAnnouncements(dt);
+  perCavallo(getPlayer(), () => updateRaceAnnouncements(dt));
 }
 
 // Annunci drammatici dinamici. Ogni trigger ha un debounce (flag/stato) e si
@@ -14890,7 +14936,7 @@ function copioneTick() {
     const [curva, giroS] = k.split("#");
     const giro = parseInt(giroS, 10) - 1;
     const soglia = giro * L + inizioCurva(curva) - 35;
-    const vivi = state.horses.filter((h) => !h.isRincorsa && !h.player && !h.scosso && !h.caduto && !h.finishTime && !h.cadPiano);
+    const vivi = state.horses.filter((h) => !h.isRincorsa && !diGiocatore(h) && !h.scosso && !h.caduto && !h.finishTime && !h.cadPiano);
     const testa = vivi.reduce((m, h) => Math.max(m, h.progress || 0), -Infinity);
     if (!(testa >= soglia)) return;
     state.copioneAssegnato[k] = true;
@@ -15077,7 +15123,7 @@ function triggerHorseFall(horse) {
   }
   state.cameraShake = Math.max(state.cameraShake || 0, 0.5);
   try { playColpoPalchi(0.85); } catch (e) { /* niente */ }   // batte e cade: tonfo sui palchi, non nitrito
-  if (state.messageTimer <= 0) showMessage(`${horse.name}: a terra anche il cavallo!`, 2.0, "danger");
+  perTutti(() => { if (state.messageTimer <= 0) showMessage(`${horse.name}: a terra anche il cavallo!`, 2.0, "danger"); });
 }
 
 // MAXI-CADUTA alla prima curva: le due Contrade dell'impatto vanno giù cavallo e
@@ -15088,7 +15134,7 @@ function triggerHorseFall(horse) {
 function maxiCaduta(a, b) {
   triggerHorseFall(a);
   triggerHorseFall(b);
-  showMessage(`MAXI CADUTA in curva: ${a.name} e ${b.name} a terra!`, 3.0, "danger");
+  perTutti(() => showMessage(`MAXI CADUTA in curva: ${a.name} e ${b.name} a terra!`, 3.0, "danger"));
   state.cameraShake = Math.max(state.cameraShake || 0, 0.7);
   const extLane = Math.min(a.lane, b.lane);            // il bordo esterno della coppia
   const prog = (a.progress + b.progress) / 2;
@@ -15115,11 +15161,11 @@ function triggerFall(horse, ctx) {
     rider.visible = false;                   // il cavallo perde il fantino → SCOSSO
     startJockeyFall(horse, rider, ctx);      // caduta FISICA: distacco → parabola → impatto → scivolata
   }
-  if (horse.player) horse.autopilot = true;  // il TUO cavallo scosso corre da solo (perdi il controllo)
+  if (diGiocatore(horse)) horse.autopilot = true;  // il TUO cavallo scosso corre da solo (perdi il controllo)
   // NB: NIENTE camera shake al distacco — lo shake va SOLO all'impatto col tufo
   // (gestito in updateFallenRiders). Il cavallo resta scosso e prosegue in corsa.
   try { playColpoPalchi(0.45); } catch (e) { /* niente */ }   // colpo/strappo del disarcionamento
-  if (state.messageTimer <= 0) showMessage(`${horse.name}: caduta! Cavallo scosso`, 1.7, "danger");
+  perTutti(() => { if (state.messageTimer <= 0) showMessage(`${horse.name}: caduta! Cavallo scosso`, 1.7, "danger"); });
 }
 
 // ══ CADUTA DEL FANTINO — fisica a fasi ════════════════════════════════════════
@@ -15231,13 +15277,21 @@ function startJockeyFall(horse, rider, ctx) {
       ? { roll: rnd(FALL.ROLL) * sideSign * 0.35, pitch: 4.5 + Math.random() * 2.0, yaw: rnd(FALL.YAW) * 0.5 * (Math.random() < 0.5 ? 1 : -1) }
       : { roll: rnd(FALL.ROLL) * sideSign, pitch: rnd(FALL.PITCH), yaw: rnd(FALL.YAW) * (Math.random() < 0.5 ? 1 : -1) };
     // posa finale a terra: coricato sul FIANCO della caduta (non piatto come una tavola)
+    const dati = ctx && ctx.dati;            // Palio con gli amici: i valori già tirati dal padrone
+    if (dati) {
+      pos.fromArray(dati.p); quat.fromArray(dati.q); vel.fromArray(dati.v);
+      [angVel.roll, angVel.pitch, angVel.yaw] = dati.a; sideSign = dati.s;
+      fallen.position.copy(pos); fallen.quaternion.copy(quat);
+    }
     const restQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.15, yaw, sideSign * 1.28, "YXZ"));
 
     state.fallenRiders.push({
       obj: fallen, pos, vel, quat, angVel, restQuat,
       F: F.clone(), L: L.clone(), sideSign,
       age: 0, grounded: false, impactDone: false, restY, u,
-      pos0: pos.clone(), bordo: { prog0: horse.progress || 0, lane0: horse.lane || 0 },   // per i materassi
+      pos0: pos.clone(), bordo: dati ? { prog0: dati.b[0], lane0: dati.b[1] } : { prog0: horse.progress || 0, lane0: horse.lane || 0 },   // per i materassi
+      cavallo: horse,
+      dati: state.stanza ? { p: pos.toArray(), q: quat.toArray(), v: vel.toArray(), a: [angVel.roll, angVel.pitch, angVel.yaw], s: sideSign, b: [horse.progress || 0, horse.lane || 0] } : null,
       rig: armaFantinoCaduto(fallen),   // fantino-lab: corpo che rotola, arti vivi (null = fisica di prima)
     });
   } catch (e) { /* niente */ }
@@ -15460,7 +15514,7 @@ function resolveHorsePair(A, B, dt, feedback) {
       // Conta solo chi è ancora IN SELLA: un cavallo già scosso che passa sul caduto non
       // è una caduta del copione (prima la contava e toglieva il piano a chi doveva
       // ancora cadere: allo scontro del 14/11 ne cadevano 6 invece di 8).
-      if (state.copione && !su.player && eraInSella) {   // il giocatore (anche in autopilota) non è nel copione
+      if (state.copione && !diGiocatore(su) && eraInSella) {   // il giocatore (anche in autopilota) non è nel copione
         const Lc = track.length || 1, c = positiveMod(su.progress || 0, Lc);
         const curvaQ = c > SM_IN - 35 && c < SM_OUT + 36.5 ? "sm" : (c > CAS_IN - 35 && c < CAS_OUT + 17.9 ? "cas" : null);
         const k = curvaQ ? curvaQ + "#" + (Math.floor(Math.max(0, su.progress || 0) / Lc) + 1) : null;
@@ -15548,13 +15602,13 @@ function resolveHorsePair(A, B, dt, feedback) {
     const inLim = innerLimitAt(behind.progress);
     const roomToward = side > 0 ? inLim - behind.lane : behind.lane + outLim;
     if (roomToward < laneOverlap * 1.2) side = -side;  // lato chiuso: scarta dall'altra parte
-    const bounce = behind.player ? 0.5 : 1.0;          // al giocatore non si strappa il controllo
+    const bounce = diGiocatore(behind) ? 0.5 : 1.0;          // al giocatore non si strappa il controllo
     behind.lane = clamp(behind.lane + side * laneOverlap * bounce, -outLim, inLim);
     // POTENZA = moltiplicatore di quanto SPOSTI le altre andandogli addosso: se
     // chi arriva da dietro ha più potenza di chi è davanti, lo scaccia di lato
     // (bounded ~½ corpo per non stravolgere la precedenza a chi è davanti).
     const shove = clamp(((behind.potenza || 3) - (front.potenza || 3)) * 0.16, 0, 0.5);
-    if (shove > 0 && !front.player) {
+    if (shove > 0 && !diGiocatore(front)) {
       front.lane = clamp(front.lane - side * laneOverlap * shove, -outerLimitAt(front.progress), innerLimitAt(front.progress));
     }
   }
@@ -15591,16 +15645,17 @@ function resolveHorsePair(A, B, dt, feedback) {
     }
     behind.speedLevel *= 0.985; // solo assestamento visivo: il blocco lo fa il clamp
     // Anche il GIOCATORE dietro sbatte e perde slancio (non spinge il muro).
-    if (held && behind.player) behind.travelSpeed = (behind.travelSpeed || 0) * Math.pow(0.35, dt);
+    if (held && diGiocatore(behind)) behind.travelSpeed = (behind.travelSpeed || 0) * Math.pow(0.35, dt);
   }
 
   if (feedback) {
     behind.collisionFlash = Math.max(behind.collisionFlash, 0.85);
     front.collisionFlash = Math.max(front.collisionFlash, 0.55);
     if (held && Math.random() < dt * 3) emitDust(behind);
-    if (held && (behind.player || front.player) && state.messageTimer <= 0 && (state.raceClock || 0) > 6) {   // non sopra i messaggi della partenza
-      showMessage(behind.player ? "Bloccato in scia: cerca il varco" : "Sorpasso parato", 0.6, behind.player ? "danger" : "good");
-    }
+    if (held && (state.raceClock || 0) > 6) [behind, front].forEach((h) => {   // non sopra i messaggi della partenza
+      if (!diGiocatore(h) || (h === front && diGiocatore(behind) && !state.stanza)) return;
+      perCavallo(h, () => { if (state.messageTimer <= 0) showMessage(h === behind ? "Bloccato in scia: cerca il varco" : "Sorpasso parato", 0.6, h === behind ? "danger" : "good"); });
+    });
   }
   return true;
 }
@@ -16002,7 +16057,8 @@ function updateHud(dt) {
     swatch.className = "leader-swatch";
     swatch.style.background = `linear-gradient(135deg, ${horse.colors[0]}, ${horse.colors[1]})`;
     const name = document.createElement("span");
-    name.textContent = horse.name;
+    const guida = state.stanza ? nomeGuida(horse) : "";
+    name.textContent = guida ? `${horse.name} · ${guida}` : horse.name;
     const gap = document.createElement("span");
     gap.textContent = index === 0 ? "testa" : `+${Math.max(0, Math.round(ranking[0].progress - horse.progress))}m`;
     row.append(pos, swatch, name, gap);
@@ -16016,13 +16072,15 @@ function updateHud(dt) {
 function presentVictory() {
   if (state.victoryShown) return;
   state.victoryShown = true;
-  state.rankings = getRanking();
+  const ospite = ospiteStanza();   // in stanza il palio conta solo per chi l'ha aperta (Simone 24/12)
+  state.rankings = (ospite && state.stanza.ordine) || getRanking();   // agli amici l'ordine d'arrivo lo dice il padrone
   const winner = state.rankings && state.rankings[0];
-  recordVictoryToAlbo(winner);   // Albo delle Vittorie (contrada/cavallo/fantino), campagna E veloce
+  if (state.stanza && !ospite) state.stanza.simula = false;   // la premiazione ognuno se la suona da sé
+  if (!ospite) recordVictoryToAlbo(winner);   // Albo delle Vittorie (contrada/cavallo/fantino), campagna E veloce
   // +1 ai palii VINTI dell'account SE ha vinto il giocatore reale (non assisti/AI).
   try {
     const acc = getAccount();
-    if (acc && acc.email && winner && isHuman(winner) && teleAttiva()) {
+    if (ospite) { /* agli amici non si segna niente */ } else if (acc && acc.email && winner && winner.player && isHuman(winner) && teleAttiva()) {
       // La vittoria viaggia col prossimo pacchetto dei dati corse (teleInvia):
       // il profilo sale subito qui, il server la riceve insieme alle corse.
       acc.vinti = (Number(acc.vinti) || 0) + 1; setAccount(acc);
@@ -16030,7 +16088,7 @@ function presentVictory() {
         const v = JSON.parse(localStorage.getItem(ACCT_VINTI_PENDING) || "[]");
         v.push(winner.id); localStorage.setItem(ACCT_VINTI_PENDING, JSON.stringify(v.slice(-50)));
       } catch (e) { /* niente */ }
-    } else if (acc && acc.email && winner && isHuman(winner)) {
+    } else if (acc && acc.email && winner && winner.player && isHuman(winner)) {
       fetch(ACCOUNT_API, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "win", email: acc.email, contrada: winner.id }),
@@ -16041,7 +16099,7 @@ function presentVictory() {
   } catch (e) { /* niente */ }
   campaignRecordResult();   // in campagna: registra vittoria/purga di questo palio
   state.cameraShake = 0.35;
-  saveIdealLine(); // salva la traiettoria registrata in questa gara
+  if (!state.stanza) saveIdealLine(); // salva la traiettoria registrata in questa gara
   setHudVisible(false);
   launchConfetti();
   renderFinalRanking();
@@ -16071,6 +16129,7 @@ function presentVictory() {
   setTimeout(() => { try { fadeCrowdBed(2.2); } catch (e) {} }, 2600);   // il brusio della corsa sfuma sotto
   setTimeout(() => { try { fadeGaloppo(2.2); } catch (e) {} }, 2600);    // …e lo zoccolio con lui
   showScreen("results");
+  if (state.stanza) { arrivoStanza(); return; }
   maybeAskFeedbackAfter3();   // dopo 3 palii corsi → popup feedback (una tantum)
 }
 
@@ -16250,7 +16309,7 @@ function assegnaTracceAlleAI() {
   // LA LINEA DISEGNATA vince su tutto (Simone 9/11).
   if (TRACCIA_BASE.length) {
     state.horses.forEach((h) => {
-      if (h.player && !h.autopilot) return;
+      if (isHuman(h)) return;
       h.traccia = TRACCIA_BASE;
       h.tracciaScarto = (Math.random() * 2 - 1) * TRACCIA_BASE_SCARTO;
       h.tracciaPeso = TRACCIA_PESO * (0.9 + Math.random() * 0.15);
@@ -16262,7 +16321,7 @@ function assegnaTracceAlleAI() {
   const solo = state.soloAllenamento ? null : tracciaSoloMedia();
   if (solo) {
     state.horses.forEach((h) => {
-      if (h.player && !h.autopilot) return;
+      if (isHuman(h)) return;
       h.traccia = solo;
       h.tracciaScarto = (Math.random() * 2 - 1) * TRACCIA_SOLO_SCARTO;
       h.tracciaPeso = TRACCIA_PESO * (0.9 + Math.random() * 0.15);
@@ -16279,7 +16338,7 @@ function assegnaTracceAlleAI() {
   const riferimento = maestra ? maestra.traccia : (tutte.length ? tutte[tutte.length - 1] : null);
   if (!tutte.length && !riferimento) return;
   state.horses.forEach((h) => {
-    if (h.player && !h.autopilot) return;            // non a chi guida davvero
+    if (isHuman(h)) return;            // non a chi guida davvero
     h.traccia = riferimento || tutte[Math.floor(Math.random() * tutte.length)];
     // Ognuna tiene la SUA linea, parallela a quella umana. Lo scarto è passato da
     // ±1.6 a ±2.6 perché con dieci cavalli incollati alla stessa traiettoria si
@@ -16412,6 +16471,7 @@ function startWinnerReplay() {
     if (rider) rider.visible = true;
   });
   showScreen(null);
+  if (state.stanza && state.stanza.barra) { state.stanza.barra.chiudi(); state.stanza.barra = null; }   // torna a replay finito
   state.mode = "replayWin";
   // ── L'AUDIO DEL REPLAY E' QUELLO DELLA CORSA ─────────────────────────────
   // Il replay mostra il Palio, quindi si sente il Palio: il brusio della Piazza
@@ -16568,6 +16628,7 @@ function endWinnerReplay() {
   state.mode = "finished";
   setHudVisible(false);
   showScreen("results");   // torna alla schermata della vincitrice
+  if (state.stanza && state.stanza.inPista) barraArrivo();
 }
 
 function buildReplayHud(winner, segLabel) {
@@ -16667,6 +16728,8 @@ function renderFinalRanking() {
       ? `La tua Contrada conquista il Palio! (${formatTime(winner.finishTime || state.raceClock)})`
       : isRival ? `PURGA! La rivale ${winner.name} conquista il drappellone.`
       : winner ? `${winner.name} conquista il drappellone.` : "";
+    const guida = state.stanza && !isMine && winner && nomeGuida(winner);   // l'ha vinto un amico
+    if (guida) ui.resultSummary.textContent = `Ha vinto ${guida}! ${winner.name} conquista il drappellone. (${formatTime(winner.finishTime || state.raceClock)})`;
   }
   // Tasto per rivedere il Palio INTERO, dalla mossa all'arrivo.
   if (ui.replayButton && ui.replayButton.parentElement && !document.getElementById("watchReplayButton")) {
@@ -17233,7 +17296,7 @@ function bindEvents() {
         // NERBATA deliberata del giocatore: K = DESTRA (+1), S = SINISTRA (−1). Vale
         // sia in gara sia ai canapi. (side +1 = destra = lane maggiore, coerente con
         // vicinoDiLato e con l'animazione della frusta.)
-        const pl = state.horses.find((h) => isHuman(h));
+        const pl = state.horses.find((h) => h.player && isHuman(h));
         if (pl) tiraNerbata(pl, code === "KeyK" ? 1 : -1, state.mode === "mossa" ? "mossa" : "race");
       }
     }
@@ -17398,6 +17461,7 @@ function teleApri() {
 // Segue il cambio di fase del gioco (chiamata a ogni giro di update): apre la riga
 // all'uscita dal menu, la chiude all'arrivo o al ritorno al menu (= abbandono).
 function teleSeguiFase() {
+  if (ospiteStanza()) return;
   const m = state.mode;
   if (m === state.teleModo) return;
   const prima = state.teleModo;
@@ -17608,11 +17672,810 @@ function teleAvvia() {
   });
 }
 
+// ══════════════════════════════════════════════════════════════════════════════
+// PALIO CON GLI AMICI (Simone 24/12) — fino a 4 giocatori veri, ognuno da casa sua.
+// Tutta la simulazione gira sul computer di chi apre la stanza (il «padrone»): i
+// cavalli degli amici li guidano i comandi che arrivano dalla rete. Gli altri (gli
+// «ospiti») ricevono le posizioni 20 volte al secondo e quello che succede (suoni,
+// scritte, nerbate, cadute) come eventi con l'ora di gioco, e li mostrano insieme.
+//   h.player  = il cavallo di chi sta a QUESTO schermo (uno solo, come sempre)
+//   h.remoto  = id dell'amico che lo guida (solo dal padrone)
+// Senza stanza (state.stanza = null) niente di questo entra in gioco.
+// ══════════════════════════════════════════════════════════════════════════════
+const STANZA_FOTO_MS = 48;          // ogni quanto partono le posizioni
+const STANZA_SORTEGGIO_S = 10;      // quanto resta la schermata delle accoppiate
+const STANZA_MUTO_MS = 900;         // senza comandi da un amico per tanto: mani ferme
+const SUONI_STANZA = { playPalioSound, fadePalioSound, stopSuoniCorsa, playStartMossa, playMortaretto, playCrowd, playTrombetti };
+
+function padroneStanza() { const S = state.stanza; return !!(S && S.ruolo === "padrone" && S.inPista); }
+function ospiteStanza() { const S = state.stanza; return !!(S && S.ruolo === "ospite" && S.inPista); }
+
+// Quello che succede qui dentro è la partita: suoni e scritte vanno anche agli amici.
+function inSimulazione(fn) {
+  const S = state.stanza;
+  if (!padroneStanza()) { fn(); return; }
+  const prima = S.simula, scossa = state.cameraShake || 0;
+  S.simula = true;
+  try { fn(); } finally {
+    S.simula = prima;
+    if ((state.cameraShake || 0) > scossa + 0.04) accodaStanza(null, ["K", Math.round(state.cameraShake * 100) / 100]);
+  }
+}
+// Quello che succede a UN giocatore (scritte «Stanco», «Sei tu la rincorsa»…) si
+// mostra solo a lui: qui se è il cavallo di questo schermo, sennò sul suo.
+function perCavallo(h, fn) {
+  const S = state.stanza;
+  if (!h || !padroneStanza()) { fn(); return; }
+  const prima = S.per, timer = state.messageTimer, scossa = state.cameraShake;
+  S.per = h.remoto || "io";
+  if (h.remoto) state.messageTimer = h.msgTimer || 0;
+  try { fn(); } finally {
+    if (h.remoto) { h.msgTimer = state.messageTimer; state.messageTimer = timer; state.cameraShake = scossa; }
+    S.per = prima;
+  }
+  if (!prima && S.dopo.length) S.dopo.splice(0).forEach((f) => f());
+}
+// Il contrario: una cosa che vedono tutti (una caduta) anche se nasce mentre si muove il cavallo di uno.
+function perTutti(fn) {
+  const S = state.stanza;
+  if (padroneStanza() && S.per) S.dopo.push(fn); else fn();
+}
+function accodaStanza(a, evento) { state.stanza.coda.push([a, evento]); }
+function inoltraSuono(nome, args) {
+  const S = state.stanza;
+  if (!padroneStanza() || !S.simula || S.suonando) return false;
+  if (S.per !== "io") accodaStanza(S.per || null, ["S", nome, args]);
+  if (!S.per || S.per === "io") { S.suonando = true; try { SUONI_STANZA[nome](...args); } finally { S.suonando = false; } }
+  return true;
+}
+function inoltraMessaggio(testo, secondi, tono) {
+  const S = state.stanza;
+  if (!padroneStanza()) return false;
+  if (S.zitto) return true;
+  if (S.per) {
+    if (S.per === "io") return false;
+    accodaStanza(S.per, ["M", testo, secondi, tono]);
+    state.messageTimer = secondi;      // è il suo: perCavallo l'ha messo al posto del nostro
+    return true;
+  }
+  if (S.simula) accodaStanza(null, ["M", testo, secondi, tono]);
+  return false;
+}
+
+// ── chi guida cosa ───────────────────────────────────────────────────────────
+function cavalloStanza(id) {
+  return state.stanza && state.stanza.inPista ? state.horses.find((h) => h.remoto === id) || null : null;
+}
+function nomeGuida(h) {
+  const S = state.stanza, q = S && S.sorte && S.sorte[state.horses.indexOf(h)];
+  return q && q.guida ? q.nome || "" : "";
+}
+function giocatorePiuVicino(h) {
+  let meglio = null, d = Infinity;
+  state.horses.forEach((o) => {
+    if (o === h || !isHuman(o)) return;
+    const x = Math.abs((o.progress || 0) - (h.progress || 0)) + Math.abs((o.lane || 0) - (h.lane || 0)) * 0.3;
+    if (x < d) { d = x; meglio = o; }
+  });
+  return meglio || getPlayer();
+}
+function assegnaGuide() {
+  const S = state.stanza;
+  if (S.ruolo !== "padrone") return;
+  state.horses.forEach((h, i) => {
+    const q = S.sorte[i];
+    if (!q.guida || q.guida === S.io) return;
+    h.remoto = q.guida; h.comandi = NESSUN_COMANDO; h.ackN = 0; h.ultimoC = 0; h.msgTimer = 0; h.speedSetting = 2;
+    const g = S.giocatori.find((x) => x.id === q.guida);
+    if (!g || !g.collegato) { h.staccato = true; h.autopilot = true; }
+  });
+}
+function vestiSorte() {
+  state.stanza.sorte.forEach((q, i) => {
+    const h = state.horses[i], c = q.cavallo, j = q.fantino;
+    h.earNumber = c.earNumber; h.horseName = c.horseName; h.horseTier = c.tier;
+    h.staminaMax = h.stamina = c.stamina; h.staminaBase = undefined; h.nervousnessBase = undefined;
+    h.turnsStat = c.turns || 3; h.potenza = c.potenza || 3; h.calma = c.calma || 3;
+    h.scossoStamina = c.scossoStamina || 0; h.terzoGiroStamina = c.terzoGiroStamina || 0;
+    applyMantoColor(h, q.manto);
+    h.jockey = j; h.jkMossa = j.mossa; h.jkDifesa = j.difesa; h.jkTerzo = j.terzo;
+    h.reactivity = clamp(0.3 + (j.mossa - 1) * 0.16, 0.2, 0.98);
+    h.stability = clamp(0.28 + (j.mossa - 1) * 0.16, 0.2, 0.98);
+  });
+}
+// Cavalli e fantini a sorte (Simone 24/12), nessuna spesa. I fantini si pescano fra
+// i 14 più bravi, così nessuno si ritrova con uno scarso.
+function tiraSorte() {
+  const S = state.stanza;
+  const umani = S.giocatori.filter((g) => g.collegato && g.contrada);
+  const prese = new Set(umani.map((g) => g.contrada));
+  const altre = shuffleInPlace(CONTRADE.filter((c) => !prese.has(c.id))).slice(0, 10 - umani.length);
+  const cavalli = shuffleInPlace(enforceTierCaps(shuffleInPlace(generateTrattaHorses())));
+  const fantini = shuffleInPlace(JOCKEYS.slice().sort((a, b) => jockeyStrength(b) - jockeyStrength(a)).slice(0, 14));
+  let bianchi = 0;
+  return [
+    ...umani.map((g) => ({ contrada: g.contrada, guida: g.id, nome: g.nome })),
+    ...altre.map((c) => ({ contrada: c.id, guida: null, nome: "" })),
+  ].map((q, i) => {
+    const c = cavalli[i];
+    let manto = mantoDi(c.horseName) || MANTI_FISSI[c.horseName] || pickMantoGlb();
+    if (manto === MANTO_BIANCO && (bianchi += 1) > 3) manto = MANTO_GRIGIO;
+    return { ...q, manto, fantino: fantini[i],
+      cavallo: { earNumber: c.earNumber, horseName: c.horseName, tier: c.tier, stamina: c.stamina, turns: c.turns, potenza: c.potenza,
+        calma: c.calma, scossoStamina: c.scossoStamina, terzoGiroStamina: c.terzoGiroStamina } };
+  });
+}
+// Dopo la mossa falsa chi era caduto torna in sella, e chi guidava riprende i comandi.
+function rimettiInSella(h) {
+  const j = h.group && h.group.userData && h.group.userData.jockey;
+  if (j) j.visible = true;
+  if (h.scosso && state.fallenRiders && state.fallenRiders.length) clearFallenRiders();
+  h.scosso = false; h.caduto = false; h.cadutoRoll = 0; h.cadutoTimer = 0;
+  if (diGiocatore(h) && !h.staccato) h.autopilot = false;
+}
+function annunciaRincorsa(rin) {
+  state.horses.forEach((h) => {
+    if (!diGiocatore(h) || h.staccato) return;
+    perCavallo(h, () => showMessage(h === rin ? "Sei tu la RINCORSA!" : `Rincorsa: ${rin.name}!`, 2.4, "good"));
+  });
+}
+// Linea caduta: il cavallo passa al computer e la corsa va avanti.
+function staccaCavallo(h) {
+  h.staccato = true; h.comandi = NESSUN_COMANDO; h.humanSteered = false; h.fPremuto = null;
+  if (h.autopilot) return;
+  if (h.heading !== undefined && state.mode !== "mossa") h.raceTurn = angleDiff(h.heading, sampleAt(h.progress).yaw);
+  h.autopilot = true;
+}
+function riprendiCavallo(h) {
+  h.staccato = false; h.comandi = NESSUN_COMANDO; h.ackN = 0; h.ultimoC = 0;
+  if (h.scosso || h.finishTime) return;
+  h.autopilot = false;
+  if (state.mode === "race") {
+    h.heading = sampleAt(h.progress).yaw + (h.raceTurn || 0); h.raceTurn = 0;
+    h.speedSetting = 4; h.travelSpeed = andaturaToSpeed(4);
+  } else h.speedSetting = 2;
+}
+
+// ── la stanza: aprirla, entrarci, scegliere la Contrada ──────────────────────
+const contradeSala = () => CONTRADE.map((c) => ({ id: c.id, name: c.name, colors: c.colors, bandiera: BANDIERE[c.id] }));
+const MOTIVI_STANZA = {
+  "inesistente": "Questo codice non c'è: ricontrollalo con chi ha aperto la stanza.",
+  "nessuna-risposta": "Nessuna risposta: chi ha aperto la stanza deve tenere la pagina davanti.",
+  "collegamento": "Non riesco a collegarmi. Prova con un'altra rete (meglio il Wi-Fi di casa).",
+  "padrone-uscito": "Chi ha aperto la stanza è uscito: il palio finisce qui.",
+  "piena": "La stanza è già piena: massimo 4 giocatori.",
+  "espulso": "Sei uscito dalla stanza.",
+  "doppio": "Sei entrato da un'altra pagina: qui la stanza si chiude.",
+  "troppi-tentativi": "Troppi tentativi: aspetta qualche minuto e riprova.",
+  "webrtc": "Questo browser non riesce a collegarsi agli altri: prova con Chrome o Safari aggiornati.",
+  "rete": "Manca la rete: controlla la connessione e riprova.",
+  "stanza-scaduta": "La stanza è scaduta: aprine una nuova.",
+};
+function testoMotivo(m) { return MOTIVI_STANZA[m] || "La stanza non si apre adesso: riprova fra poco."; }
+
+function apriPalioConAmici() {
+  if (state.stanza) lasciaStanza();
+  const acc = getAccount();
+  const scelta = apriSceltaStanza({
+    nome: (acc && acc.nome) || "",
+    onApri: (nome) => apriDaPadrone(nome, scelta),
+    onEntra: (codice, nome) => entraDaOspite(codice, nome, scelta),
+    onIndietro: () => { if (state.stanza) lasciaStanza(); openModeChooser(); },
+  });
+}
+function nuovaStanza(ruolo) {
+  ensureAudio();
+  const S = { ruolo, io: ruolo === "padrone" ? "padrone" : null, rete: null, giocatori: [], sorte: null, inPista: false,
+    coda: [], dopo: [], eventi: [], sala: null, messaggio: "" };
+  state.stanza = S;
+  tieniSveglio(S);
+  return S;
+}
+function apriDaPadrone(nome, scelta) {
+  if (state.stanza) lasciaStanza(true);
+  const S = nuovaStanza("padrone");
+  S.giocatori = [{ id: "padrone", nome, contrada: null, padrone: true, collegato: true }];
+  S.contrade = {};
+  scelta.stato("Apro la stanza…");
+  S.rete = apriStanza({
+    onCodice: (codice) => {
+      if (state.stanza !== S) return;
+      S.codice = codice;
+      if (!S.inPista && !S.timerVia) { if (!S.sala) { scelta.chiudi(); mostraSala(); } mandaSala(); }
+    },
+    onEntra: (id, n) => { if (state.stanza === S) entraAmico(id, n); },
+    onEsce: (id) => { if (state.stanza === S) esceAmico(id); },
+    onMsg: (id, m) => { if (state.stanza === S) messaggioDaOspite(id, m); },
+    onVeloce: (id, buf) => { if (state.stanza === S) comandiVeloci(id, buf); },
+    onErrore: (e) => {
+      if (state.stanza !== S) return;
+      if (S.codice) { if (e === "stanza-scaduta") avvisoStanza(testoMotivo(e), 8); return; }
+      lasciaStanza(true); scelta.errore(testoMotivo(e));
+    },
+  });
+}
+function entraDaOspite(codice, nome, scelta) {
+  if (state.stanza) lasciaStanza(true);
+  const S = nuovaStanza("ospite");
+  S.codice = codice;
+  scelta.stato("Mi collego…");
+  S.rete = entraStanza({
+    codice, nome,
+    onAperta: () => { if (state.stanza === S) { S.io = S.rete.id; if (!S.sala && !S.inPista) { scelta.chiudi(); mostraSala(); } } },
+    onMsg: (m) => { if (state.stanza === S) messaggioDalPadrone(m); },
+    onFoto: (buf) => { if (state.stanza !== S || !S.inPista) return; const f = leggiFoto(buf); segnaRisposta(f); S.nastro.aggiungi(f); },
+    onStato: (t) => { if (state.stanza !== S) return; if (S.sala || S.inPista) avvisoStanza(t, 6); else scelta.stato(t); },
+    onChiusa: (motivo) => {
+      if (state.stanza !== S) return;
+      const dentro = S.sala || S.inPista || S.sorte;
+      if (!dentro) { lasciaStanza(true); scelta.errore(testoMotivo(motivo)); return; }
+      openMenuScreen();
+      avvisoStanza(testoMotivo(motivo), 8);
+    },
+  });
+}
+function mostraSala() {
+  const S = state.stanza, padrone = S.ruolo === "padrone";
+  S.sala = apriSala({
+    contrade: contradeSala(), padrone,
+    onScegli: (id) => { if (padrone) scegliContrada(S.io, id); else S.rete.manda({ k: "scelgo", contrada: id }); },
+    onParti: siParteStanza,
+    onEsci: () => openMenuScreen(),
+  });
+  aggiornaSala();
+}
+function aggiornaSala() {
+  const S = state.stanza;
+  if (S.sala) S.sala.aggiorna({ codice: S.codice || "", giocatori: S.giocatori.map((g) => ({ ...g, io: g.id === S.io })), messaggio: S.messaggio || "" });
+}
+function mandaSala() {
+  const S = state.stanza;
+  S.rete.mandaTutti({ k: "sala", codice: S.codice, giocatori: S.giocatori, inCorsa: !!(S.inPista || S.timerVia) });
+  aggiornaSala();
+}
+function scegliContrada(id, contrada) {
+  const S = state.stanza, g = S.giocatori.find((x) => x.id === id);
+  if (!g || S.inPista || S.timerVia || !CONTRADE.some((c) => c.id === contrada)) return;
+  const presa = S.giocatori.find((x) => x !== g && x.contrada === contrada);   // chi arriva primo la prende
+  if (presa && presa.collegato) { if (id !== S.io) S.rete.manda(id, { k: "rifiuto", contrada, nome: presa.nome }); mandaSala(); return; }
+  if (presa) presa.contrada = null;
+  g.contrada = contrada; S.contrade[id] = contrada;
+  mandaSala();
+}
+function entraAmico(id, nome) {
+  const S = state.stanza;
+  let g = S.giocatori.find((x) => x.id === id);
+  if (!g) {
+    if (S.giocatori.length >= 4) {      // il posto di chi se n'è andato
+      const via = S.giocatori.findIndex((x) => !x.collegato);
+      if (via >= 0) S.giocatori.splice(via, 1); else { S.rete.espelli(id); return; }
+    }
+    const sua = S.contrade[id];         // chi rientra ritrova la sua Contrada, se è libera
+    g = { id, nome, contrada: sua && !S.giocatori.some((x) => x.contrada === sua) ? sua : null, padrone: false, collegato: true };
+    S.giocatori.push(g);
+  }
+  g.nome = nome || g.nome; g.collegato = true;
+  const corre = S.sorte && S.sorte.some((q) => q.guida === id);
+  if (S.inPista && corre) {
+    const h = cavalloStanza(id);
+    if (h) riprendiCavallo(h);
+    S.rete.manda(id, { k: "via", sorte: S.sorte, ripresa: true, fase: state.mode, scossi: state.horses.map((x, i) => (x.scosso ? i : -1)).filter((i) => i >= 0), vittoria: S.vittoria || null });
+    avvisoStanza(`${g.nome} è tornato in sella`, 4);
+  } else if (S.timerVia && corre) {
+    S.rete.manda(id, { k: "sorteggio", sorte: S.sorte, secondi: Math.max(1, (S.viaAlle - performance.now()) / 1000) });
+  } else mandaSala();
+  cercaAmici();
+}
+function esceAmico(id) {
+  const S = state.stanza, g = S.giocatori.find((x) => x.id === id);
+  if (!g) return;
+  g.collegato = false;
+  if (S.inPista || S.timerVia) {
+    const h = cavalloStanza(id);
+    if (h) { staccaCavallo(h); avvisoStanza(`${g.nome} non è più collegato: il cavallo lo porta il computer`, 5); }
+  } else {
+    S.giocatori.splice(S.giocatori.indexOf(g), 1);
+    mandaSala();
+  }
+  cercaAmici();
+}
+// Il server si interroga solo quando serve: in sala, o se in corsa manca qualcuno.
+function cercaAmici() {
+  const S = state.stanza;
+  const manca = S.sorte && S.sorte.some((q) => q.guida && q.guida !== S.io && !S.giocatori.some((g) => g.id === q.guida && g.collegato));
+  S.rete.cerca(!(S.inPista || S.timerVia) ? (S.giocatori.length < 4 ? 2000 : 4000) : manca ? 2500 : 0);   // sala piena: si guarda lo stesso, se no il quinto non si sente dire «piena»
+}
+
+// ── si parte ─────────────────────────────────────────────────────────────────
+function siParteStanza() {
+  const S = state.stanza;
+  if (!S || S.ruolo !== "padrone" || S.inPista || S.timerVia) return;
+  const dentro = S.giocatori.filter((g) => g.collegato);
+  if (dentro.length < 2 || dentro.some((g) => !g.contrada)) return;
+  const tetto = limitePaliiAttesaMs();
+  if (tetto > 0) { avvisoStanza(testoAttesaLimite(tetto), 7); return; }
+  segnaPalioIniziato();
+  state.teleGioco = "amici";
+  state.selectedContrada = CONTRADE.find((c) => c.id === dentro.find((g) => g.id === S.io).contrada);
+  S.sorte = tiraSorte();
+  S.vittoria = null;
+  S.viaAlle = performance.now() + STANZA_SORTEGGIO_S * 1000;
+  S.timerVia = setTimeout(() => { if (state.stanza === S) viaStanza(); }, STANZA_SORTEGGIO_S * 1000);
+  S.rete.mandaTutti({ k: "sorteggio", sorte: S.sorte, secondi: STANZA_SORTEGGIO_S });
+  mostraAccoppiate(STANZA_SORTEGGIO_S);
+  cercaAmici();
+}
+function mostraAccoppiate(secondi) {
+  const S = state.stanza;
+  if (S.sala) { S.sala.chiudi(); S.sala = null; }
+  const avanti = S.ruolo === "padrone" ? () => { if (state.stanza === S && S.timerVia) { clearTimeout(S.timerVia); viaStanza(); } } : null;
+  mostraSorteggio({ secondi, onAvanti: avanti, righe: S.sorte.map((q) => {
+    const c = CONTRADE.find((x) => x.id === q.contrada);
+    return { contrada: { name: c.name, colors: c.colors, bandiera: BANDIERE[c.id] }, giocatore: q.guida ? q.nome : null, io: !!q.guida && q.guida === S.io,
+      cavallo: q.cavallo.horseName, fascia: q.cavallo.tier, fantino: nickUp(q.fantino.nick) };
+  }) });
+}
+// La scena, uguale per tutti: le dieci della sorte, niente campagna, niente asta.
+function montaScenaStanza() {
+  chiudiSchermateStanza();
+  state.stanza.sala = null;
+  resetCampaign();
+  state.asta = null; state.provaDiretta = false; state.soloAllenamento = false; state.tracciaCorsa = null;
+  state.falseStartRunning = false; state.victoryShown = false; state.raceRunout = 0;
+  if (state.finaleTimer) { clearTimeout(state.finaleTimer); state.finaleTimer = null; }
+  if (state.suntoTimer) { clearTimeout(state.suntoTimer); state.suntoTimer = null; }
+  createEntrants();
+  vestiSorte();
+}
+function viaStanza() {
+  const S = state.stanza;
+  S.timerVia = null;
+  montaScenaStanza();
+  S.inPista = true;
+  S.coda = []; S.dopo = []; S.simula = false; S.per = null;
+  S.seq = S.seq || 0; S.taglio = (S.taglio || 0) + 1; S.ultimaFoto = 0; S.visti = null;
+  startMossa(true);
+  S.rete.mandaTutti({ k: "via", sorte: S.sorte });
+  battitoNascosto(S);
+  cercaAmici();
+}
+
+// ── DAL PADRONE: ascoltare gli amici ─────────────────────────────────────────
+function leggiMani(m) { return { left: !!(m & 1), right: !!(m & 2), latLeft: !!(m & 4), latRight: !!(m & 8) }; }
+function prendiComandi(id, mani, n) {
+  const h = cavalloStanza(id);
+  if (!h || h.staccato) return;
+  h.ultimoC = performance.now();
+  if ((((n - h.ackN + 32768) & 65535) - 32768) < 0) return;     // arrivato in ritardo: ce n'è già uno più nuovo
+  h.ackN = n; h.comandi = mani ? leggiMani(mani) : NESSUN_COMANDO;
+}
+function comandiVeloci(id, buf) {
+  const b = new Uint8Array(buf);
+  if (b.length === 4 && b[0] === 1) prendiComandi(id, b[1], b[2] | (b[3] << 8));
+}
+function messaggioDaOspite(id, m) {
+  const S = state.stanza;
+  if (!m || typeof m !== "object") return;
+  if (m.k === "scelgo") { scegliContrada(id, m.contrada); return; }
+  if (m.k === "c") { prendiComandi(id, m.m | 0, m.n & 65535); return; }
+  const h = cavalloStanza(id);
+  if (!h || h.staccato || h.autopilot || (state.mode !== "mossa" && state.mode !== "race")) return;
+  // Il momento in cui ha premuto, sul nostro orologio: l'amico vede la corsa un paio
+  // di decimi dopo, e sulla FIANCA quei decimi contano.
+  const ora = state.tGioco || 0;
+  S.premuto = Number.isFinite(m.t) ? clamp(m.t, ora - 0.7, ora) : ora;
+  inSimulazione(() => perCavallo(h, () => {
+    if (m.k === "a" && (m.d === 1 || m.d === -1)) { S.zitto = true; try { adjustPlayerSpeed(m.d, h); } finally { S.zitto = false; } }
+    else if (m.k === "f") premiFianca(h);
+    else if (m.k === "nt") playerTouchNerbata(h);
+    else if (m.k === "n") tiraNerbata(h, m.s < 0 ? -1 : 1, state.mode === "mossa" ? "mossa" : "race");
+  }));
+  S.premuto = null;
+}
+
+// ── DAL PADRONE: raccontare la corsa ─────────────────────────────────────────
+// Le cose che cambiano di colpo si riconoscono confrontando ogni cavallo con com'era
+// il fotogramma prima, così la simulazione resta quella di sempre.
+const _arr = (x, k = 1000) => Math.round((x || 0) * k) / k;
+function guardaCavalli() {
+  const S = state.stanza;
+  const V = S.visti || (S.visti = state.horses.map(() => ({})));
+  let salto = false;
+  state.horses.forEach((h, i) => {
+    const v = V[i];
+    if (v.p !== undefined && (Math.abs(h.progress - v.p) > 2 || Math.abs(h.lane - v.l) > 2)) salto = true;
+    v.p = h.progress; v.l = h.lane;
+    if ((h.nerbataSwing || 0) > (v.swing || 0)) accodaStanza(null, ["n", i, h.nerbataSide || 1]);
+    v.swing = h.nerbataSwing || 0;
+    if (h.colpoNerbata && h.colpoNerbata !== v.colpo) accodaStanza(null, ["c", i, h.colpoNerbata.lato]);
+    v.colpo = h.colpoNerbata;
+    if ((h.saltoT || 0) > (v.salto || 0)) accodaStanza(null, ["s", i]);
+    v.salto = h.saltoT || 0;
+    if ((h.scattoT || 0) > (v.scatto || 0)) accodaStanza(null, ["z", i]);
+    v.scatto = h.scattoT || 0;
+    if (h.viaN !== v.via) { if (v.via !== undefined || h.viaN) accodaStanza(null, ["v", i, h.launching ? 1 : 0, h.distratto ? 1 : 0, codiceFianca(h)]); v.via = h.viaN; }
+    if ((h.balzoT || 0) > (v.balzo || 0)) accodaStanza(null, ["b", i]);
+    v.balzo = h.balzoT || 0;
+    if (h.caduto && !v.caduto) accodaStanza(null, ["g", i, _arr(h.cadutoTimer), h.cadutoDir || 1, h.cadutaLato || "", _arr(h.cadutoSlide)]);
+    v.caduto = !!h.caduto;
+    if (h.scosso && !v.scosso) {
+      const f = (state.fallenRiders || []).slice().reverse().find((x) => x.cavallo === h);
+      accodaStanza(null, ["f", i, f ? f.dati : null]);
+    }
+    v.scosso = !!h.scosso;
+    if (h.cadMuro && h.cadMuro !== v.muro) accodaStanza(null, ["m", i, _arr(h.cadMuro)]);
+    v.muro = h.cadMuro;
+  });
+  if (salto) S.taglio = ((S.taglio || 0) + 1) & 255;
+}
+function codiceFianca(h) { return h.fiancaTipo === "perfetta" ? 1 : h.fiancaTipo === "anticipo" ? 2 : h.fiancaTipo ? 3 : 0; }
+function fotoCavallo(h) {
+  const mossa = state.mode === "mossa", R = h.reaz, D = mossa ? R : null;
+  const p = (h.progress || 0) - (D ? D.debitoP : 0) + scattinoVista(h);
+  const guidato = !mossa && isHuman(h) && h.heading !== undefined;
+  const f = (h.called ? BIT.chiamato : 0) | (h.entering ? BIT.entra : 0) | (h.scosso ? BIT.scosso : 0) | (h.caduto ? BIT.caduto : 0)
+    | (h.launching ? BIT.fermo : 0) | (h.sliding ? BIT.scivola : 0) | (h.braking ? BIT.frena : 0) | (h.boosting ? BIT.spinge : 0)
+    | (h.staminaLimited ? BIT.stanco : 0) | (h.canapeStop ? BIT.canape : 0) | (h.giraAlVia ? BIT.gira : 0) | (h.distratto ? BIT.distratto : 0)
+    | (codiceFianca(h) << 12);
+  return { p, l: h.lane - (D ? D.debitoL : 0), y: guidato ? h.heading : sampleAt(p).yaw + ((mossa ? h.mossaTurn : h.raceTurn) || 0),
+    v: h.speedLevel || 0, f, rr: R ? R.r : 0, ry: R ? R.y : 0, rp: R ? R.p : 0, rj: R ? R.j : 0,
+    muso: D && D.musoAltro && D.musoTieni > 0 ? state.horses.indexOf(D.musoAltro) : -1, nerv: clamp(h.nervousnessCurrent || 0, 0, 1) };
+}
+function trasmettiStanza(dt) {
+  const S = state.stanza;
+  if (!padroneStanza() || !state.horses.length) return;
+  const adesso = performance.now();
+  state.horses.forEach((h) => {
+    if (!h.remoto) return;
+    if (h.msgTimer > 0) h.msgTimer -= dt;
+    if (h.comandi !== NESSUN_COMANDO && adesso - (h.ultimoC || 0) > STANZA_MUTO_MS) h.comandi = NESSUN_COMANDO;
+  });
+  guardaCavalli();
+  const t = state.tGioco || 0;
+  const dentro = S.rete.collegati();
+  if (S.coda.length) {
+    const coda = S.coda; S.coda = [];
+    dentro.forEach(({ id }) => {
+      const l = coda.filter(([a]) => !a || a === id).map(([, e]) => e);
+      if (l.length) S.rete.manda(id, { k: "e", t, l });
+    });
+  }
+  if (adesso - S.ultimaFoto < STANZA_FOTO_MS) return;
+  S.ultimaFoto = adesso - S.ultimaFoto > 200 ? adesso : S.ultimaFoto + STANZA_FOTO_MS;
+  if (!dentro.length) return;
+  S.seq = (S.seq + 1) & 65535;
+  const rin = state.horses.findIndex((h) => h.isRincorsa && h.revealed);
+  const testa = { seq: S.seq, t, fase: state.mode === "mossa" ? 1 : state.mode === "race" ? 2 : state.mode === "finished" ? 3 : 0,
+    falso: !!state.falseStartRunning, taglio: S.taglio, tensione: state.mossaPhase === "tension", corsaT: state.raceClock || 0, mossaT: state.mossaTimer || 0, rin };
+  const cavalli = state.horses.map(fotoCavallo);
+  dentro.forEach(({ id }) => {
+    const h = cavalloStanza(id);
+    S.rete.foto(id, scriviFoto(testa, cavalli, h && {
+      stamina: h.stamina || 0, staminaMax: h.staminaMax || 1, marcia: h.speedSetting || 2, effettiva: Math.round(h.effectiveSpeedLevel || 1),
+      nerv: clamp(h.nervSmooth ?? h.nervousnessCurrent ?? 0, 0, 1), nerbate: h.nerbate ?? NERBATE_MAX, ack: h.ackN || 0,
+      p: h.progress, l: h.lane, h: h.heading || 0, vel: h.travelSpeed || 0, pilota: isHuman(h) }));
+  });
+  if (rin >= 0 && adesso - (S.ultimoStato || 0) > 1000) { S.ultimoStato = adesso; S.rete.mandaTutti({ k: "st", w: _arr(state.rincorsaWait, 10) }); }
+}
+// Se il padrone cambia scheda il browser ferma il disegno: un orologio a parte tiene
+// viva la corsa per gli amici (senza disegnare).
+function battitoNascosto(S) {
+  if (S.orologio) return;
+  try {
+    const u = URL.createObjectURL(new Blob(["setInterval(()=>postMessage(0),33)"], { type: "text/javascript" }));
+    S.orologio = new Worker(u);
+    URL.revokeObjectURL(u);
+    S.orologio.onmessage = () => {
+      if (state.stanza !== S || !document.hidden || !padroneStanza()) return;
+      let resto = Math.min(clock.getDelta(), 0.5);
+      while (resto > 0.002) { const passo = Math.min(resto, 0.033); update(passo, clock.elapsedTime); resto -= passo; }
+    };
+  } catch (e) { S.orologio = null; }
+}
+// La mossa può durare dieci minuti: lo schermo del telefono non si deve spegnere.
+function tieniSveglio(S) {
+  const chiedi = () => {
+    if (state.stanza !== S) { document.removeEventListener("visibilitychange", chiedi); return; }
+    if (document.hidden || !navigator.wakeLock) return;
+    navigator.wakeLock.request("screen").then((w) => { if (state.stanza === S) S.sveglio = w; else w.release(); }).catch(() => { /* niente */ });
+  };
+  document.addEventListener("visibilitychange", chiedi);
+  chiedi();
+}
+
+// ── DALL'OSPITE: quello che arriva dal padrone ───────────────────────────────
+function messaggioDalPadrone(m) {
+  const S = state.stanza;
+  if (!m || typeof m !== "object") return;
+  if (m.k === "e") { if (S.inPista && Array.isArray(m.l)) m.l.forEach((e) => S.eventi.push({ t: m.t, e, a: performance.now() })); return; }
+  if (m.k === "st") { S.attesa = m.w; return; }
+  if (m.k === "rifiuto") { aggiornaSala(); return; }
+  if (m.k === "sala") {
+    S.giocatori = Array.isArray(m.giocatori) ? m.giocatori : [];
+    if (m.codice) S.codice = m.codice;
+    S.messaggio = m.inCorsa ? "C'è un palio in corso: entri alla rivincita." : "";
+    if (S.inPista || S.sorte) tornaInSala();
+    else if (!S.sala) mostraSala(); else aggiornaSala();
+    return;
+  }
+  if (m.k === "sorteggio") { S.sorte = m.sorte; mostraAccoppiate(m.secondi); return; }
+  if (m.k === "via") { S.sorte = m.sorte; entraInPista(m); }
+}
+function entraInPista(m) {
+  const S = state.stanza;
+  if (state.audio.ctx && state.audio.ctx.state === "suspended") state.audio.ctx.resume();
+  clearConfetti();
+  montaScenaStanza();
+  clearFallenRiders();
+  S.nastro = creaNastro();
+  S.eventi = []; S.faseVista = 1; S.taglioVisto = -1; S.mani = 0; S.nMani = 0; S.tMani = 0; S.inviati = new Map(); S.risposte = []; S.ackVisto = 0; S.sterzi = []; S.muso = null; S.marciaA = 0; S.attesa = 0; S.visto = null; S.passo = performance.now();
+  S.inPista = true;
+  state.horses.forEach((h) => {
+    h.isRincorsa = false; h.revealed = false; h.called = false; h.entering = false; h.heading = undefined; h.finishTime = null;
+    h.scosso = false; h.caduto = false; h.cadutoRoll = 0; h.mossaProgress = h.progress; h.mossaLane = h.lane; h.launching = false;
+    h.viaN = 1; h._viaVisto = 1; azzeraReazione(h);
+  });
+  getPlayer().speedSetting = 2;
+  state.falseStartCount = 0; state.rincorsaWait = 0; state.mortarettoFired = true;   // gli scoppi arrivano dal padrone
+  preparaScenaMossa();
+  showScreen(null);
+  setHudVisible(true);
+  if (!m.ripresa) { showMessage("Al tondino: i cavalli girano in attesa della chiamata…", 3.0); return; }
+  // Rientro a palio in corso: niente ingresso, e chi era già caduto resta senza fantino.
+  if (state.suntoTimer) { clearTimeout(state.suntoTimer); state.suntoTimer = null; }
+  stopPalioSounds();
+  try { if (m.fase === "race") { startCrowdBed(0.3); startGaloppo(0.34); } else if (m.fase === "mossa") startBusta(0.4); } catch (e) { /* niente */ }
+  (m.scossi || []).forEach((i) => { const h = state.horses[i]; if (h) senzaFantino(h); });
+  if (m.vittoria) { state.mode = "finished"; S.faseVista = 3; mostraVittoriaOspite(m.vittoria); }
+}
+function senzaFantino(h) {
+  h.scosso = true;
+  const j = h.group.userData.jockey; if (j) j.visible = false;
+  if (h.player) h.autopilot = true;
+}
+function mostraVittoriaOspite([ordine, tempi]) {
+  state.stanza.ordine = ordine.map((i) => state.horses[i]).filter(Boolean);
+  ordine.forEach((i, k) => { const h = state.horses[i]; if (h && tempi[k] != null) h.finishTime = tempi[k]; });
+  presentVictory();
+}
+// Un evento della corsa, quando l'orologio della vista ci arriva.
+const SUONO_BUONO = /^[\w\-.À-ÿ ]+\.(m4a|mp3)$/;
+function eventoStanza(e, vecchio) {
+  const [k, i] = e, h = state.horses[i];
+  if (k === "S") {
+    if (!Object.prototype.hasOwnProperty.call(SUONI_STANZA, i)) return;
+    const args = e[2] || [];
+    if (/PalioSound$/.test(i) && !SUONO_BUONO.test(String(args[0]))) return;
+    if (vecchio && i !== "stopSuoniCorsa" && i !== "fadePalioSound" && !(args[1] && args[1].loop)) return;
+    try { SUONI_STANZA[i](...args); } catch (err) { /* niente */ }
+  } else if (k === "M") { if (!vecchio) showMessage(String(e[1]), clamp(Number(e[2]) || 1, 0.2, 8), e[3] === "good" || e[3] === "danger" ? e[3] : ""); }
+  else if (k === "K") state.cameraShake = Math.max(state.cameraShake || 0, clamp(Number(i) || 0, 0, 0.7));
+  else if (k === "V") mostraVittoriaOspite([e[1], e[2]]);
+  else if (!h) return;
+  else if (k === "n") { h.nerbataSwing = NERBATA_ANIM; h.nerbataSide = e[2]; }
+  else if (k === "c") { h.colpoNerbata = { t: -NERBATA_ANIM * NERBATA_COLPO_A, lato: e[2] }; h.nerbLock = state.mode === "mossa" ? 4 : 0; }
+  else if (k === "s") h.saltoT = SALTO_DURATA;
+  else if (k === "z") h.scattoT = SCATTINO_DURATA;
+  else if (k === "b") h.balzoT = BALZO_DURATA;
+  else if (k === "v") { h.viaN = (h.viaN || 0) + 1; h.launching = !!e[2]; h.distratto = !!e[3]; h.fiancaTipo = TIPI_FIANCA[e[4]] || null; h._fermoVia = 0.1; }
+  else if (k === "g") {
+    h.caduto = true; h.cadutoTimer = e[2]; h.cadutoDir = e[3]; h.cadutaLato = e[4] || null; h.cadutoSlide = e[5]; h.cadMuroFatto = false;
+    try { playColpoPalchi(0.85); } catch (err) { /* niente */ }
+  } else if (k === "f") {
+    const j = h.group.userData.jockey, visibile = j && j.visible;
+    if (visibile && e[2]) startJockeyFall(h, j, { dati: e[2] });
+    senzaFantino(h);
+    h._senzaBit = 0;
+    try { playColpoPalchi(0.45); } catch (err) { /* niente */ }
+  } else if (k === "m") h.cadMuro = e[2];
+}
+const TIPI_FIANCA = [null, "perfetta", "anticipo", "addosso"];
+// Manda al padrone le mani di chi gioca qui: subito quando cambiano, e un ripasso ogni decimo.
+function ordineOspite(o) {
+  const S = state.stanza;
+  if (o.k === "a") S.marciaA = performance.now();
+  o.t = S.visto;
+  S.rete.manda(o);
+}
+function mandaMani(dt) {
+  const S = state.stanza, c = getControls();
+  const m = (c.left ? 1 : 0) | (c.right ? 2 : 0) | (c.latLeft ? 4 : 0) | (c.latRight ? 8 : 0);
+  S.tMani -= dt;
+  if (m !== S.mani) { S.mani = m; S.nMani = (S.nMani + 1) & 65535; S.tMani = 0; S.inviati.set(S.nMani, performance.now()); if (S.inviati.size > 60) S.inviati.delete(S.inviati.keys().next().value); S.rete.manda({ k: "c", m, n: S.nMani }); }
+  if (S.tMani <= 0) { S.tMani = 0.1; S.rete.veloce(new Uint8Array([1, m, S.nMani & 255, S.nMani >> 8]).buffer); }
+}
+// STERZO SUBITO: fra il tasto e la corsa del padrone passano un paio di decimi. Il
+// muso del proprio cavallo gira all'istante di quanto ha già sterzato in quel tempo;
+// il resto (dov'è, a che velocità va) lo dice sempre il padrone, quindi non si sbaglia.
+// Il ritardo si MISURA: ogni foto porta l'ultimo comando già arrivato al padrone (ack),
+// e quando la vista raggiunge quella foto si sa quanto è passato da quando il tasto è
+// stato premuto qui. Stimato dal ping era lungo di 30-130 ms e il muso rimbalzava.
+function segnaRisposta(f) {
+  const S = state.stanza;
+  if (!f || !f.mio || (((f.mio.ack - S.ackVisto + 32768) & 65535) - 32768) <= 0) return;
+  S.ackVisto = f.mio.ack;
+  S.risposte.push({ n: f.mio.ack, t: f.testa.t });
+}
+function musoOspite(y, dt, fermo) {
+  const S = state.stanza, adesso = performance.now(), m = S.mani;
+  while (S.risposte.length && S.risposte[0].t <= S.visto) {
+    const q = S.risposte.shift(), quando = S.inviati.get(q.n);
+    if (quando === undefined) continue;
+    const l = clamp((adesso - quando - STANZA_FOTO_MS / 2) / 1000, 0.03, 0.6);   // il comando è arrivato in mezzo a due foto
+    S.lag = S.lag ? lerp(S.lag, l, 0.35) : l;
+  }
+  const lag = S.lag || clamp((S.rete.ping() || 60) / 1000 + S.nastro.stat().ritardo, 0.05, 0.45);
+  // Se il computer del padrone rallenta, il cavallo gira più piano anche qui (ritmo = 1 se va a tempo).
+  const giro = ((m & 1 ? 1 : 0) - (m & 2 ? 1 : 0)) * dt * PLAYER_STEER_TURN_RATE * STRAIGHT_STEER * clamp(S.nastro.stat().ritmo || 1, 0.4, 1);
+  S.sterzi.push([adesso, giro]);
+  while (S.sterzi.length && adesso - S.sterzi[0][0] > lag * 1000) S.sterzi.shift();
+  if (fermo) { S.muso = null; return y; }
+  const vero = y + S.sterzi.reduce((a, x) => a + x[1], 0);
+  // Si gira subito qui, e sullo scarto dal vero si rientra piano (niente scatti).
+  const scarto = S.muso == null ? 9 : angleDiff(vero, S.muso + giro);
+  S.muso = Math.abs(scarto) > 0.7 ? vero : S.muso + giro + scarto * (1 - Math.exp(-dt / 0.18));
+  return S.muso;
+}
+function cambiaFaseOspite(T) {
+  const S = state.stanza, prima = S.faseVista;
+  state.falseStartRunning = !!T.falso;
+  if (T.fase === prima || !T.fase) return;
+  S.faseVista = T.fase;
+  if (T.fase === 2) {
+    state.mode = "race";
+    state.canapiDrop = 0.001; state.canapiDropTimer = Math.max(0.01, 5 - T.corsaT); state.raceRunout = 0;
+    state.announce = { prevRank: null, lastLap: false, finishNear: false, headToHead: false };
+    state.replay = { frames: [], acc: 0 };      // «Rivedi il Palio» funziona anche dagli amici
+    [".hud-top-left", ".hud-top-right"].forEach((q) => { const el = document.querySelector(q); if (el) el.style.display = ""; });
+    const rh = document.getElementById("rincorsaHud"); if (rh) rh.classList.remove("visible");
+  } else if (T.fase === 1) {          // mossa falsa: si torna al tondino
+    state.mode = "mossa";
+    state.canapiDrop = 0; state.canapiDropTimer = 0;
+    const post = state.canapiPosteriore;
+    if (post) { post.visible = true; post.traverse((o) => { if (o.material && o.material.transparent) o.material.opacity = 1; }); }
+    clearFallenRiders();
+    state.horses.forEach((h) => { rimettiInSella(h); h.heading = undefined; h.raceTurn = 0; h.fiancaTipo = null; azzeraReazione(h); });
+  } else if (T.fase === 3) state.mode = "finished";
+}
+function aggiornaOspite(dt, time) {
+  const S = state.stanza, adesso = performance.now();
+  const vero = Math.max(0, (adesso - S.passo) / 1000); S.passo = adesso;   // tempo vero, non quello tagliato del gioco
+  mandaMani(dt);
+  const v = S.nastro.avanza(vero);
+  if (v && v.testa) { cambiaFaseOspite(v.testa); S.visto = v.t; }
+  while (S.eventi.length && ((v && S.eventi[0].t <= v.t) || adesso - S.eventi[0].a > 2500)) {
+    const q = S.eventi.shift();
+    eventoStanza(q.e, !v || v.t - q.t > 1.5);
+    if (state.stanza !== S || !S.inPista) return;
+  }
+  if (!v || !v.testa) return;
+  const T = v.testa, mossa = state.mode === "mossa", taglio = T.taglio !== S.taglioVisto;
+  S.taglioVisto = T.taglio;
+  state.mossaTimer = T.mossaT; state.raceClock = T.corsaT + Math.max(0, v.t - T.t); state.mossaPhase = T.tensione ? "tension" : "positioning";
+  state.rincorsaWait = S.attesa || 0;
+  v.cavalli.forEach((c, i) => {
+    const h = state.horses[i];
+    if (!h) return;
+    h.prevProgress = taglio ? c.p : h.progress;
+    h.progress = c.p; h.lane = c.l; h.laneVelocity = c.vl; h.speedLevel = c.v; h.nervousnessCurrent = c.nerv;
+    h.called = !!(c.f & BIT.chiamato); h.entering = !!(c.f & BIT.entra); h.sliding = !!(c.f & BIT.scivola); h.braking = !!(c.f & BIT.frena);
+    h.boosting = !!(c.f & BIT.spinge); h.staminaLimited = !!(c.f & BIT.stanco); h.canapeStop = !!(c.f & BIT.canape); h.giraAlVia = !!(c.f & BIT.gira);
+    if (h._fermoVia > 0) h._fermoVia -= dt;      // il via è appena scattato: la foto può essere di un attimo prima
+    else { h.launching = !!(c.f & BIT.fermo); h.distratto = !!(c.f & BIT.distratto); h.fiancaTipo = TIPI_FIANCA[(c.f >> 12) & 3]; }
+    if (taglio) { h.reaz.laneVista = undefined; h.reaz.ultL = undefined; h.reaz.ultP = undefined; }
+    // In sella o no: comanda la foto, con un margine perché l'evento della caduta può precederla.
+    const scosso = !!(c.f & BIT.scosso);
+    h._senzaBit = scosso === !!h.scosso ? 0 : (h._senzaBit || 0) + dt;
+    if (h._senzaBit > 1) { if (scosso) senzaFantino(h); else rimettiInSella(h); h._senzaBit = 0; }
+    h.nerbataSwing = Math.max(0, (h.nerbataSwing || 0) - dt);
+    if (h.nerbLock > 0) h.nerbLock = Math.max(0, h.nerbLock - dt);
+    if (h.scattoT > 0) h.scattoT -= dt;
+    if (h.caduto) {
+      h.cadutoTimer -= dt; h.cadutoSlide = Math.max(0, (h.cadutoSlide || 0) - dt * 8);
+      h.cadutoRoll = lerp(h.cadutoRoll || 0, 1.25 * (h.cadutoDir || 1), clamp(dt * 5, 0, 1));
+      if (h.cadutoTimer <= 0) h.caduto = false;
+    } else if (h.cadutoRoll) { h.cadutoRoll = lerp(h.cadutoRoll, 0, clamp(dt * 2.5, 0, 1)); if (Math.abs(h.cadutoRoll) < 0.03) h.cadutoRoll = 0; }
+    if (mossa) {
+      h.mossaProgress = c.p; h.mossaLane = c.l; h.mossaTurn = angleDiff(c.y, sampleAt(c.p).yaw); h.raceTurn = 0;
+      const R = h.reaz;      // le spinte le ha già calcolate il padrone
+      R.r = c.rr; R.y = c.ry; R.p = c.rp; R.j = c.rj; R.debitoL = R.debitoP = 0;
+      R.passo += (Math.min(Math.abs(c.vl), 3) - R.passo) * (1 - Math.exp(-dt / 0.15));
+      if (c.muso >= 0) R.musoAltro = state.horses[c.muso] || null;
+      R.muso += ((c.muso >= 0 ? 1 : 0) - R.muso) * (1 - Math.exp(-dt / 0.25));
+      if (c.muso < 0 && R.muso < 0.01) { R.muso = 0; R.musoAltro = null; }
+      R.musoT = (R.musoT + dt) % 1000;
+    } else {
+      h.mossaTurn = 0;
+      if (h.player && !h.autopilot) { h.heading = musoOspite(c.y, dt, taglio || h.launching || h.giraAlVia || h.finishTime); h.raceTurn = 0; }
+      else h.raceTurn = angleDiff(c.y, sampleAt(c.p).yaw);
+      if ((h.speedLevel > 5.55 || h.staminaLimited) && Math.random() < dt * 0.52) emitDust(h);
+      if (state.victoryShown && h.finishTime == null && c.p >= track.length * FINISH_LAPS) h.finishTime = state.raceClock;
+    }
+  });
+  state.horses.forEach((h, i) => { h.isRincorsa = h.revealed = i === T.rin; });
+  const io = getPlayer(), M = v.mio;
+  if (io && M) {
+    io.stamina = M.stamina; io.staminaMax = M.staminaMax; io.effectiveSpeedLevel = M.effettiva; io.nervSmooth = M.nerv; io.nerbate = M.nerbate;
+    if (adesso - S.marciaA > 600) io.speedSetting = M.marcia;     // appena cambiata qui: si aspetta che lo sappia anche il padrone
+    if (!io.scosso) io.autopilot = !M.pilota;
+  }
+  const inFila = getRanking();
+  state.currentLeader = inFila[0] || null; state.currentLast = inFila[inFila.length - 1] || null;
+  if (mossa) {
+    const rin = state.horses[T.rin];
+    updateRincorsaHud(rin);
+    updateRincorsaWatcher(rin);
+  } else {
+    sfumaCanapoPosteriore(dt);
+    recordReplayFrame(dt);
+    if (state.mode === "race") updateRaceAnnouncements(dt);
+  }
+  state.horses.forEach((h) => placeHorse(h, time));
+}
+
+// ── arrivo, rivincita, uscita ────────────────────────────────────────────────
+function tastiRisultati(visibili) {      // in stanza resta solo «Rivedi il Palio»: rivincita e uscita sono nella barra
+  document.querySelectorAll("#screenResults .select-actions > *").forEach((el) => {
+    if (el.id !== "watchReplayButton") el.style.display = visibili ? "" : "none";
+  });
+}
+function arrivoStanza() {
+  const S = state.stanza;
+  tastiRisultati(false);
+  if (S.ruolo === "padrone") {
+    S.vittoria = [state.rankings.map((h) => state.horses.indexOf(h)), state.rankings.map((h) => h.finishTime ?? null)];
+    accodaStanza(null, ["V", ...S.vittoria]);
+  }
+  barraArrivo();
+}
+function barraArrivo() {
+  const S = state.stanza;
+  S.barra = tastiArrivo({ padrone: S.ruolo === "padrone",
+    onRivincita: () => { if (state.stanza === S) { tornaInSala(); mandaSala(); cercaAmici(); } },
+    onEsci: () => openMenuScreen() });
+}
+function tornaInSala() {
+  const S = state.stanza;
+  if (state.mode === "replayWin") endWinnerReplay();
+  clearTimeout(S.timerVia); S.timerVia = null;
+  S.inPista = false; S.sorte = null; S.vittoria = null; S.coda = []; S.eventi = [];
+  chiudiSchermateStanza(); S.sala = null;
+  if (S.ruolo === "padrone") S.giocatori = S.giocatori.filter((g) => g.collegato);
+  tastiRisultati(true);
+  S.resta = true;                 // si torna al menu, ma la stanza resta aperta
+  try { openMenuScreen(); } finally { S.resta = false; }
+  mostraSala();
+}
+function lasciaStanza(schermateSu = false) {
+  const S = state.stanza;
+  if (!S || S.resta) return;
+  state.stanza = null;
+  if (state.mode === "replayWin") endWinnerReplay();
+  clearTimeout(S.timerVia);
+  try { if (S.rete) S.rete.chiudi(); } catch (e) { /* niente */ }
+  if (S.orologio) S.orologio.terminate();
+  if (S.sveglio) S.sveglio.release().catch(() => { /* niente */ });
+  if (!schermateSu) chiudiSchermateStanza();
+  tastiRisultati(true);
+}
+// «‹ Menu» a palio in corso: si chiede conferma con un secondo tocco (una finestra
+// del browser fermerebbe la corsa a tutti).
+function confermaUscitaStanza() {
+  const S = state.stanza;
+  if (!S || !S.inPista) return true;
+  const adesso = Date.now();
+  if (adesso - (S.chiesto || 0) < 4000) return true;
+  S.chiesto = adesso;
+  avvisoStanza(S.ruolo === "padrone" ? "Se esci il palio finisce per tutti. Tocca ancora Menu per uscire." : "Tocca ancora Menu per lasciare la stanza.", 4);
+  return false;
+}
+
 function update(dt, time) {
   state.nervClock = (state.nervClock || 0) + dt;   // orologio unico del nervosismo
   state.tGioco = (state.tGioco || 0) + dt;          // orologio di gioco (la F si misura su questo)
-  fiancaTick();
-  if (state.horses && state.horses.length) tickNerbate(dt);   // ricarica/cooldown nerbate
+  const ospite = ospiteStanza();
+  if (!ospite) inSimulazione(fiancaTick);
+  if (!ospite && state.horses && state.horses.length) tickNerbate(dt);   // ricarica/cooldown nerbate
   updateHorseGlb(dt);   // PRIMA dei rami: il galoppo GLB anima anche nel replay
   pollGamepad();
   updateMessage(dt);
@@ -17654,13 +18517,14 @@ function update(dt, time) {
 
   if (state.mode === "menu" || state.mode === "select") {
     updateDemo(dt, time);
+  } else if (ospite) {
+    aggiornaOspite(dt, time);   // Palio con gli amici: le posizioni arrivano da chi ha aperto la stanza
   } else if (state.mode === "mossa") {
-    updateMossa(dt, time);
+    inSimulazione(() => updateMossa(dt, time));
   } else if (state.mode === "race") {
     // La mossa falsa E' modalita' corsa: passa dal runout, che chiama updateRace
     // e dopo 4 secondi la interrompe col mortaretto.
-    if (state.falseStartRunning) updateFalseStartRunout(dt, time);
-    else updateRace(dt, time);
+    inSimulazione(() => { if (state.falseStartRunning) updateFalseStartRunout(dt, time); else updateRace(dt, time); });
   } else if (state.mode === "finished") {
     state.horses.forEach((horse) => updateAiHorse(horse, dt * 0.45, time));
   }
@@ -17677,7 +18541,7 @@ function update(dt, time) {
   // così una botta singola passa INTERA (e la cadenza resta quella del cooldown,
   // 0.01 ogni 1.8s = 0.0056/s), mentre più sorgenti nello stesso istante trovano
   // il credito già speso e vengono tagliate.
-  state.horses.forEach((h) => {
+  if (!ospite) state.horses.forEach((h) => {
     let credito = Math.min(NERV_HIT_GAIN, (h.nervRiseCredit ?? NERV_HIT_GAIN) + NERV_MAX_RISE * dt);
     const salita = (h.nervousnessCurrent || 0) - (h.nervPrevFrame ?? 0);
     if (salita > 0) {
@@ -17687,6 +18551,7 @@ function update(dt, time) {
     }
     h.nervRiseCredit = credito;
   });
+  if (state.stanza && !ospite) trasmettiStanza(dt);
 
   updateAudio(dt);
   updateCamera(dt);
@@ -19698,7 +20563,7 @@ function corsiaPartenza(v, c) {
   return (2 * u3 - 3 * u2 + 1) * v[i] + (u3 - 2 * u2 + u) * h * t[i] + (-2 * u3 + 3 * u2) * v[i + 1] + (u3 - u2) * h * t[i + 1];
 }
 function bersaglioPartenza(h) {
-  if (!inPartenza(h) || (h.player && !h.autopilot)) return null;
+  if (!inPartenza(h) || isHuman(h)) return null;
   const v = PARTENZE[state.partenzeIdx][h.partenzaK], pr = h.progress || 0;
   // MARGINE: si parte da dove il cavallo è davvero e ci si raccorda alla linea in 20 m.
   if (h.partenzaOff == null) h.partenzaOff = (h.lane || 0) - corsiaPartenza(v, pr);
