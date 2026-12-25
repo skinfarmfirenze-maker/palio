@@ -14987,7 +14987,13 @@ function avviaCopioneCadute() {
   (state.scontro ? SCONTRI[fatti] : COPIONE_CADUTE[idx]).forEach(([curva, giro, quante, latoFisso, chi]) => {
     if (latoFisso) state.copioneLato[curva + "#" + giro] = latoFisso;
     if (chi === "prime") state.copionePrime[curva + "#" + giro] = true;
-    const q = Array.isArray(quante) ? quante[Math.floor(Math.random() * quante.length)] : quante;
+    let q = Array.isArray(quante) ? quante[Math.floor(Math.random() * quante.length)] : quante;
+    // Con gli amici i cavalli del computer sono meno: le cadute calano in proporzione, se no
+    // in otto cadrebbero sempre tutti e due al primo San Martino. In due resta com'è da soli.
+    if (state.stanza) {
+      const parte = Math.min(1, state.horses.filter((h) => !diGiocatore(h)).length / 8);
+      if (parte < 1) q = Math.floor(q * parte + Math.random());
+    }
     state.copione[curva + "#" + giro] = q;
   });
 }
