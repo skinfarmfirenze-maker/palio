@@ -263,9 +263,9 @@ export const EN = {
   // ── PALIO CON GLI AMICI ──────────────────────────────────────────────────
   // menu e prima schermata (stanza-ui.js, game-3d.js)
   "Palio con gli amici": "Palio with friends",
-  "Fino a 4, ognuno da casa sua: uno apre la stanza, gli altri entrano con il codice.":
-    "Up to 4 players, each from their own home: one opens a room, the others join with the code.",
-  "Da 2 a 4, ognuno da casa sua": "2 to 4 players, each from their own home",
+  "Fino a 8, ognuno da casa sua: uno apre la stanza, gli altri entrano con il codice.":
+    "Up to 8 players, each from their own home: one opens a room, the others join with the code.",
+  "Da 2 a 8, ognuno da casa sua": "2 to 8 players, each from their own home",
   "Il tuo nome": "Your name",
   "Come ti chiami": "What's your name",
   "Apri una stanza": "Open a room",
@@ -293,7 +293,7 @@ export const EN = {
   "Collegamento non riuscito. Riprova, o cambia rete.": "Couldn't connect. Try again, or switch network.",
   "Chi ha aperto la stanza è uscito: il palio finisce qui.": "Whoever opened the room has left: the Palio ends here.",
   "La stanza è stata chiusa.": "The room has been closed.",
-  "La stanza è già piena: massimo 4 giocatori.": "The room is already full: 4 players at most.",
+  "La stanza è già piena: massimo 8 giocatori.": "The room is already full: 8 players at most.",
   "Sei uscito dalla stanza.": "You've left the room.",
   "Sei entrato da un'altra pagina: qui la stanza si chiude.": "You joined from another page: the room closes here.",
   "Troppi tentativi: aspetta qualche minuto e riprova.": "Too many attempts: wait a few minutes and try again.",
@@ -316,7 +316,7 @@ export const EN = {
   "Si parte!": "Let's go!",
   "Tua": "Yours",
   "Un attimo…": "Just a moment…",
-  "Posto libero": "Free seat",
+  "Un posto libero": "One free seat",
   "Sta scegliendo…": "Choosing…",
   "Linea persa…": "Connection lost…",
   "Amico": "Friend",
@@ -327,8 +327,18 @@ export const EN = {
   "Scegli la tua Contrada: chi arriva primo la prende.": "Choose your Contrada: first come, first served.",
   "Aspetta: parte chi ha aperto la stanza.": "Wait: whoever opened the room starts the race.",
   "C'è un palio in corso: entri alla rivincita.": "A Palio is under way: you'll join at the rematch.",
-  // sorteggio, corsa, arrivo
-  "Cavalli e fantini a sorte": "Horses and jockeys by lot",
+  // le fasi prima della mossa, tutti insieme
+  "Aspetto gli altri…": "Waiting for the others…",
+  "Ho finito →": "I'm done →",
+  "Aspetto risposta…": "Awaiting reply…",
+  "Già impegnata": "Already committed",
+  "Tempo scaduto": "Time's up",
+  "Contrada · Cavallo · Fantino": "Contrada · Horse · Jockey",
+  "Ora gli accordi": "Now the deals",
+  "Si è già impegnata con un altro giocatore.": "She's already committed to another player.",
+  "Questo fantino l'ha appena preso un'altra Contrada.": "Another Contrada has just taken this jockey.",
+  "In questo palio ci sono già due che fanno casino ai canapi.": "Two are already causing trouble at the ropes in this Palio.",
+  // corsa, arrivo
   "Tu": "You",
   "Sei tu la RINCORSA!": "You're the RINCORSA!",
   "Rivincita": "Rematch",
@@ -370,6 +380,11 @@ export const MODELLI = [
   [/^Sovvenzione: \+(\d+) denari a tutte le contrade$/, "Subsidy: +$1 denari to every Contrada"],
   [/^Capitano (.+) · Contrada (.+)$/, "Capitano $1 · Contrada $2"],
   [/^Accordo · (\d+)$/, "Deal · $1"],
+  // con gli amici
+  [/^Pronti (\d+)\/(\d+)$/, "Ready $1/$2"],
+  [/^(\d+) posti liberi$/, "$1 free seats"],
+  [/^Accordi fra (\d+)…$/, "Deals in $1…"],
+  [/^(.+) non è più collegato: se torna ritrova il suo posto$/, "$1 is disconnected: their seat is kept if they come back"],
   [/^Proponi · (\d+)$/, "Offer · $1"],
   [/^Para · (\d+)$/, "Block · $1"],
   [/^(\d+) · no fondi$/, "$1 · no funds"],
@@ -402,7 +417,6 @@ export const MODELLI = [
   [/^(.+): l'ha già presa (.+)\.$/, "$1: $2 has already taken it."],
   [/^(.+): l'ha presa prima (.+)\. Scegline un'altra\.$/, "$1: $2 got there first. Pick another one."],
   [/^Manca solo la Contrada di (.+)\.$/, "Only $1 still has to choose a Contrada."],
-  [/^Ai canapi fra (\d+)…$/, "To the ropes in $1…"],
   [/^(.+) è tornato in sella$/, "$1 is back in the saddle"],
   [/^(.+) non è più collegato: il cavallo lo porta il computer$/, "$1 is no longer connected: the computer rides the horse"],
   [/^Hai corso (\d+) palii nelle ultime 5 ore: è il massimo\. Riprova fra (.+)\.$/, "You've run $1 Palios in the last 5 hours: that's the limit. Try again in $2."],

@@ -2,7 +2,7 @@
 // «PALIO CON GLI AMICI» — IL COLLEGAMENTO
 // ──────────────────────────────────────────────────────────────────────────────
 // Un padrone (chi apre la stanza, sul suo computer gira tutto il palio) e fino a
-// 3 ospiti, collegati DIRETTAMENTE fra loro con WebRTC. Il server (api/stanza.js)
+// 7 ospiti, collegati DIRETTAMENTE fra loro con WebRTC. Il server (api/stanza.js)
 // serve solo a presentarli: poi non ci passa piu' niente.
 //
 // Due canali per ogni ospite:
@@ -16,7 +16,7 @@
 // Niente da qui lancia mai eccezioni verso il gioco, e niente finisce nei log.
 //
 // MOTIVI di onChiusa (ospite): "inesistente", "nessuna-risposta", "collegamento",
-//   "padrone-uscito", "io", e in piu' "piena" (gia' 3 ospiti), "espulso" (mandato
+//   "padrone-uscito", "io", e in piu' "piena" (gia' 7 ospiti), "espulso" (mandato
 //   via dal padrone), "doppio" (stessa stanza riaperta altrove con lo stesso id),
 //   "troppi-tentativi" (troppi codici sbagliati).
 // CODICI di onErrore (padrone): "webrtc" (browser che non puo'), "rete",
@@ -26,8 +26,8 @@
 
 const API = "/api/stanza";
 const STUN = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"] }];
-const MAX_OSPITI = 3;
-const MAX_PROVE = 6;             // connessioni in prova insieme sul padrone: le altre offerte aspettano
+const MAX_OSPITI = 7;
+const MAX_PROVE = 8;             // connessioni in prova insieme sul padrone: le altre offerte aspettano
 const ATTESA_ICE = 2500;          // raccolta degli indirizzi: al massimo questo
 const BATTITO = 1000;             // l'ospite si fa sentire ogni secondo
 const SILENZIO_OSPITE = 4000;     // il padrone lo da' per uscito

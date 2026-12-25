@@ -17,7 +17,7 @@ const NERBATA_COLPO_A = 0.42;      // frazione del gesto in cui la frusta arriva
 import { T as tr, linguaAttiva, impostaLingua, avviaTraduzione, traduciAlbero } from "./lingua.js";
 import { PUBBLICITA, offriSpot, spotDisponibile, azzeraSpotDelPalio, tastoSpot, spotVisti } from "./pubblicita.js";   // spot facoltativi
 import { apriStanza, entraStanza } from "./stanza.js";              // Palio con gli amici: il collegamento
-import { apriSceltaStanza, apriSala, mostraSorteggio, tastiArrivo, avvisoStanza, chiudiSchermateStanza } from "./stanza-ui.js";
+import { apriSceltaStanza, apriSala, mostraSorteggio, mostraTempo, tastiArrivo, avvisoStanza, chiudiSchermateStanza } from "./stanza-ui.js";
 import { BIT, scriviFoto, leggiFoto, creaNastro } from "./stanza-foto.js";
 import { costruisciPalazzi } from "./palazzi-lab.js";               // cortina dei palazzi (chat grafica)
 // Attivi di DEFAULT (sostituiscono il vecchio fantino); disattivabili con ?fantino2=0.
@@ -202,6 +202,7 @@ const CASINO_RAFFICA_S = 8, CASINO_PAUSA_S = 5;
 const CASINO_MAX_PALIO = 2;
 function casinoPresi(cmp) {
   if (!cmp) return 0;
+  if (cmp.casinoStanza != null) return cmp.casinoStanza;   // con gli amici li conta chi ha aperto la stanza
   const acc = (cmp.accordi || []).filter((a) => a.obiettivi && a.obiettivi.indexOf("casino") >= 0).length;
   const cor = Object.values(cmp.corruptOrders || {}).filter((o) => o && o.indexOf("casino") >= 0).length;
   return acc + cor;
@@ -5220,12 +5221,17 @@ function uiFocusables() {
 }
 // Il pulsante "avanti/salta/conferma" del layer in cima.
 function uiPrimaryButton() {
+  if (ioProntoStanza()) return null;            // ha già finito: INVIO non deve toccare altro
   for (const id of ["estrGoBtn", "estrSkipBtn", "trattaGoBtn", "trattaSkipBtn", "sfGoBtn", "sfConfirmBtn", "hvConfirmBtn", "alboCloseBtn", "spectateSkipBtn"]) {
     const el = document.getElementById(id); if (uiShown(el)) return el;
   }
   const layer = activeUILayer();
   if (!layer) return null;
   if (layer.id === "pwGate") return document.getElementById("pwBtn");
+  if (state.stanza && layer.id === "campaignOverlay") {      // con gli amici solo «Ho finito», mai un Rifiuta
+    const tutti = layer.querySelectorAll(".cmp-btn"), fine = tutti[tutti.length - 1];
+    return uiShown(fine) ? fine : null;
+  }
   const cmp = [...layer.querySelectorAll(".cmp-btn")].filter(uiShown);
   if (cmp.length) return cmp[cmp.length - 1];   // l'ultimo = avanti/conferma/continua
   const cont = document.getElementById("campaignContinueBtn"); if (uiShown(cont)) return cont;
@@ -5827,8 +5833,10 @@ function invitoGiocaDaPC() {
 }
 
 function beginEstrazione(tipoId, precomputed) {
-  segnaPalioIniziato();   // conta per il tetto dei 10 palii in 5 ore
-  invitoGiocaDaPC();
+  if (!state.stanza) {      // con gli amici l'ha già contato siParteStanza
+    segnaPalioIniziato();   // conta per il tetto dei 10 palii in 5 ore
+    invitoGiocaDaPC();
+  }
   ensureAudio();
   if (state.audio.ctx && state.audio.ctx.state === "suspended") state.audio.ctx.resume();
   clearConfetti();
@@ -5900,13 +5908,17 @@ function estrazioneDone() {
   }
   const skip = document.getElementById("estrSkipBtn");
   if (skip) skip.style.display = "none";
+  if (state.stanza) { prontoStanza(); return; }   // con gli amici si va avanti tutti insieme
   if (go) go.style.display = "";
 }
 
-function endEstrazione() {
+function chiudiEstrazione() {
   const hud = document.getElementById("estrHud"); if (hud) hud.remove();
   if (state.estrazioneCrowd) state.estrazioneCrowd.visible = false; // via il pubblico dalla pista
   setAllestimento("tufo");        // alla Tratta il tufo c'e' gia', i palchi no
+}
+function endEstrazione() {
+  chiudiEstrazione();
   // Il Palazzo e le bandiere restano esposti: fanno scena durante Tratta e corsa.
   if (state.estrazione && state.estrazione.campaign) campaignRoutePalio();   // campagna: corri/assisti/salta
   else {
@@ -5993,7 +6005,7 @@ function updateEstrazione(dt, time) {
       triggerCrowdReaction("cheer");
       T.shake = 0.5;
       const isPlayer = (state.selectedContrada && state.selectedContrada.id === c.id);
-      setEstrazioneLine(c.name.toUpperCase() + " — correrà il Palio!" + (isPlayer ? "  (la tua Contrada!)" : ""), isPlayer ? "#f0cb35" : "#f3e7cf");
+      setEstrazioneLine(c.name.toUpperCase() + " — correrà il Palio!" + (isPlayer ? "  (la tua Contrada!)" : nomeAmico(c.id) ? `  (${nomeAmico(c.id)})` : ""), isPlayer ? "#f0cb35" : "#f3e7cf");
       T.phase = T.drawnIdx < E.drawn.length ? "afterReveal" : "toSecond";
       T.timer = T.drawnIdx < E.drawn.length ? 2.3 : 2.6;
     }
@@ -6530,7 +6542,7 @@ function openModeChooser() {
         c.append(z);
       }
       row.append(c);
-      row.append(col("Palio con gli amici", "Fino a 4, ognuno da casa sua: uno apre la stanza, gli altri entrano con il codice.", "#8a5a1c", () => {
+      row.append(col("Palio con gli amici", "Fino a 8, ognuno da casa sua: uno apre la stanza, gli altri entrano con il codice.", "#8a5a1c", () => {
         const tetto = limitePaliiAttesaMs();
         if (tetto > 0) { toastMsg(testoAttesaLimite(tetto), 5600); return; }
         closeCampaignOverlay(); apriPalioConAmici();
@@ -6670,7 +6682,7 @@ function loadPersistentBudgets() {
   return budgets;
 }
 function savePersistentBudgets(budgets) {
-  if (!budgets) return;
+  if (!budgets || state.stanza) return;      // i denari della stanza restano nella stanza
   try { localStorage.setItem(budgetStoreKey(), JSON.stringify(budgets)); } catch (e) { /* storage pieno/disabilitato */ }
 }
 // ── I SOLDI GIRANO IN OGNI MODALITÀ ──────────────────────────────────────────
@@ -6686,6 +6698,7 @@ function budgetsRef() {
   return state.quickBudgets;
 }
 function contradaBudget(id) { return budgetsRef()[id] || 0; }
+function spotPossibile() { return !state.stanza && spotDisponibile(); }
 // ── DENARI DA UNO SPOT ──────────────────────────────────────────────────────
 // Il premio e' sempre e solo DENARI, cioe' la preparazione del palio: niente
 // che renda un cavallo piu' veloce in corsa. Si accredita ESATTAMENTE quello che
@@ -7044,23 +7057,26 @@ function rigaContrada(h) {
   const tier = h.horseTier || "";
   // Tutto BIANCO: niente giallo sul nome del cavallo né tinte sulla fascia. La
   // gerarchia la fanno il grassetto e l'opacità, non il colore.
-  return `<b>${h.name}</b> · ${j ? escapeHtml(nickUp(j.nick)) : "—"}`
+  return `<b>${h.name}</b>${tagAmico(h.id)} · ${j ? escapeHtml(nickUp(j.nick)) : "—"}`
     + ` <span style="opacity:.55">su</span> <b>${escapeHtml(cav)}</b>`
     + (tier ? ` <span style="opacity:.75;font-size:12px">${tier}</span>` : "")
     + ` <span style="opacity:.65">· fedeltà ${(j && j.fedelta) || 3}</span>`;
 }
 
+const CORRUZIONE_RIFIUTO = 0.40;
 function corruptionCost(jockey) { return 80 * ((jockey && jockey.fedelta) || 3); }
 
-function campaignAICorruption() {
-  const cmp = state.campaign; if (!cmp) return;
+function campaignAICorruption(cmp = state.campaign) {
+  if (!cmp) return;
   cmp.corrupted = cmp.corrupted || {};
   const running = state.horses.slice();
   running.forEach((corruptor) => {
     if (corruptor.player && !corruptor.autopilot) return;   // il giocatore corrompe dalla schermata
+    if (state.stanza && diGiocatore(corruptor)) return;      // …e gli amici dalla loro
     if (Math.random() > 0.4) return;                         // non tutte tentano
     const budget = contradaBudget(corruptor.id);
-    const targets = running.filter((t) => t.id !== corruptor.id && !cmp.corrupted[t.id] && t.jockey && corruptionCost(t.jockey) <= budget);
+    const targets = running.filter((t) => t.id !== corruptor.id && !cmp.corrupted[t.id] && t.jockey && corruptionCost(t.jockey) <= budget
+      && !(state.stanza && diGiocatore(t)));                  // il fantino di un amico è l'amico: non si compra
     if (!targets.length) return;
     // preferisce i più economici (bassa fedeltà) e, a parità, i fantini più forti.
     targets.sort((a, b) => (a.jockey.fedelta - b.jockey.fedelta) || (jockeyStrength(b.jockey) - jockeyStrength(a.jockey)));
@@ -7082,6 +7098,13 @@ const CORRUZIONE_OBIETTIVI = [
   // "fammi passare" ha senso solo se la mia Contrada corre (in ASSISTI non corro).
   { id: "interno", label: "Para le altre contrade andando interno; se ti sono dietro, fammi passare", playOnly: true },
 ];
+// "buttati in curva" = killer: +100. "Resta ai canapi" costa il TRIPLO (aggiunge due volte
+// il costo-base): far restare fermo un avversario alla mossa è la cosa più pesante che si possa comprare.
+function corruptionCostSel(j, sel) {
+  return corruptionCostObj(j, sel.length)
+    + (sel.indexOf("buttati") >= 0 ? 100 : 0)
+    + (sel.indexOf("resta") >= 0 ? corruptionCost(j) * 2 : 0);
+}
 function corruptionCostObj(j, n) { return Math.round(corruptionCost(j) * accordoMult(Math.max(1, n || 1))); }
 
 // ── TRATTATIVA A TUTTO SCHERMO ────────────────────────────────────────────────
@@ -7136,7 +7159,7 @@ function campaignCorruptionScreen() {
   cmp.corrupted = cmp.corrupted || {};
   // "Altri" = tutti i cavalli in gara tranne la TUA Contrada. In "Assisti" la tua
   // non corre, quindi puoi corrompere anche il fantino della rivale.
-  const others = state.horses.filter((h) => h.id !== cmp.contrada.id);
+  const others = state.horses.filter((h) => h.id !== cmp.contrada.id && !guidaDi(h.id));   // i fantini degli amici non si comprano
   const render = () => campaignOverlay((panel) => {
     const budget = contradaBudget(cmp.contrada.id);
     const rivalRunning = !!(cmp.rival && others.some((h) => h.id === cmp.rival.id));   // ordini "rivale" solo se corre
@@ -7163,7 +7186,7 @@ function campaignCorruptionScreen() {
       else if (taken) btn = simpleBtn("Fuori portata");
       else if (h._corRefused) btn = simpleBtn("Ha rifiutato");
       else if (cost > budget) {
-        if (spotDisponibile()) {
+        if (spotPossibile()) {
           btn = tastoSpot(`${cost} · trova i denari`);
           btn.addEventListener("click", () => spotPerDenari(cmp.contrada.id, cost - budget,
             `Ti mancano ${cost - budget} denari per il fantino della ${h.name}`, () => render()));
@@ -7187,12 +7210,7 @@ function campaignCorruptionScreen() {
           && !(o.id === "casino" && casinoPresi(cmp) >= CASINO_MAX_PALIO));       // max 2 casino per palio
         openBtn.addEventListener("click", () => {
           // Trattativa a TUTTO SCHERMO (le checkbox inline si sovrapponevano a tutto).
-          // "buttati in curva" = killer: +100. "Resta ai canapi" costa il TRIPLO
-          // (aggiunge due volte il costo-base): far restare fermo un avversario
-          // alla mossa è la cosa più pesante che si possa comprare.
-          const costoDi = (sel) => corruptionCostObj(j, sel.length)
-            + (sel.indexOf("buttati") >= 0 ? 100 : 0)
-            + (sel.indexOf("resta") >= 0 ? corruptionCost(j) * 2 : 0);
+          const costoDi = (sel) => corruptionCostSel(j, sel);
           openFinalitaScreen({
             kicker: "Accordi",
             titolo: `${h.name} · ${nickUp(j.nick)}`,
@@ -7203,8 +7221,9 @@ function campaignCorruptionScreen() {
             onConferma: (sel) => {
               const c = costoDi(sel);
               if (c > contradaBudget(cmp.contrada.id)) return;
+              if (state.stanza) { mandaFase({ k: "corrompi", a: h.id, obiettivi: sel }); return; }
               // Il fantino può RIFIUTARE: 40% dei casi dice no (non paghi).
-              if (Math.random() < 0.40) { h._corRefused = true; render(); return; }
+              if (Math.random() < CORRUZIONE_RIFIUTO) { h._corRefused = true; render(); return; }
               spendBudget(cmp.contrada.id, c);
               cmp.corrupted[h.id] = cmp.contrada.id;
               cmp.corruptOrders = cmp.corruptOrders || {}; cmp.corruptOrders[h.id] = sel;
@@ -7219,9 +7238,11 @@ function campaignCorruptionScreen() {
     });
     const spectate = cmp.currentMode === "spectate";
     const go = document.createElement("button"); go.className = "cmp-btn"; go.textContent = spectate ? "Assisti al Palio →" : "Alla Mossa →";
-    go.addEventListener("click", () => { closeCampaignOverlay(); campaignAICorruption(); if (spectate) campaignSpectateRelease(); else startMossa(true); });
+    if (state.stanza) tastoFinitoStanza(go);
+    else go.addEventListener("click", () => { closeCampaignOverlay(); campaignAICorruption(); if (spectate) campaignSpectateRelease(); else startMossa(true); });
     panel.append(k, t, sub, list, go);
   });
+  cmp.ridisegna = render;
   render();
 }
 
@@ -7559,7 +7580,7 @@ function refreshAstaUI() {
     // Denari insufficienti all'asta: invece del solo "non puoi", si offre lo spot
     // e SI RILANCIA DAVVERO appena i denari arrivano — se nel frattempo la base
     // non e' salita ancora.
-    if (state.asta && state.asta.rifiuto === "denari" && spotDisponibile()) {
+    if (state.asta && state.asta.rifiuto === "denari" && spotPossibile()) {
       const manca = (base + inc) - (contradaBudget(mioId) + (state.asta.paid[mioId] || 0));
       spotPerDenari(mioId, manca, `Ti mancano ${manca} denari per rilanciare`, () => {
         const A3 = state.asta;
@@ -7647,8 +7668,8 @@ function topFavouritesRunning(excludeIds, n) {
 // Proposte in ARRIVO al giocatore (solo PLAY). Si paga SOLO a palio vinto, quindi
 // niente vincolo di budget al proponente → ne arrivano di più (almeno una se il
 // giocatore corre e c'è chi può proporre).
-function campaignBuildIncomingAccordi(cmp) {
-  const player = getPlayer(); if (!player) return [];
+function campaignBuildIncomingAccordi(cmp, player = getPlayer()) {
+  if (!player) return [];
   const runningSet = new Set(state.horses.map((h) => h.id));
   const base = 50 * ((player.jockey && player.jockey.fedelta) || 3);
   const pool = [];
@@ -7657,6 +7678,7 @@ function campaignBuildIncomingAccordi(cmp) {
   const pickObiettivi = () => shuffleInPlace(AIUTO_OBIETTIVI.slice()).slice(0, 1 + Math.floor(Math.random() * 2));
   state.horses.forEach((h) => {
     if (h.id === player.id || (cmp.rival && h.id === cmp.rival.id)) return;   // né te, né la nemica
+    if (state.stanza && diGiocatore(h)) return;                               // gli amici propongono da soli
     pool.push({ type: "aiuto", from: h.id, fromName: h.name, obiettivi: pickObiettivi(), importo: Math.round(base * (1 + Math.random())) });
   });
   CONTRADE.forEach((c) => {
@@ -7727,8 +7749,9 @@ function campaignBuildFazione(cmp) {
 function inFazioneAvversaria(cmp, id) {
   return !!(cmp && cmp.fazione && cmp.fazione.membri && cmp.fazione.membri.indexOf(id) >= 0);
 }
-function campaignAIAccordi() {
-  const cmp = state.campaign; if (!cmp) return;
+function campaignAIAccordi(cmp = state.campaign) {
+  if (!cmp) return;
+  const amico = (h) => !!state.stanza && diGiocatore(h);      // gli amici decidono da soli
   cmp.accordi = cmp.accordi || [];
   const running = state.horses.slice();
   const runningSet = new Set(running.map((h) => h.id));
@@ -7736,10 +7759,10 @@ function campaignAIAccordi() {
   const isBeneficiary = (id) => cmp.accordi.some((a) => a.beneficiary === id);
   // 1) Aiuti fra Contrade in gara (il giocatore in gara decide da sé).
   running.forEach((ben) => {
-    if (ben.player && !ben.autopilot) return;
+    if ((ben.player && !ben.autopilot) || amico(ben)) return;
     if (isBeneficiary(ben.id) || Math.random() > 0.4) return;
     const cand = running.filter((h) => h.id !== ben.id && h.jockey
-      && rivalIntensity(ben.id, h.id) === 0 && !isHelper(h.id));
+      && rivalIntensity(ben.id, h.id) === 0 && !isHelper(h.id) && !amico(h));
     if (!cand.length) return;
     const helper = cand[Math.floor(Math.random() * cand.length)];
     cmp.accordi.push({ helper: helper.id, beneficiary: ben.id, amount: accordoCost(helper.jockey) });
@@ -7750,11 +7773,39 @@ function campaignAIAccordi() {
     if (Math.random() > 0.3) return;
     const r = topRivalId(c.id);
     if (!r || !runningSet.has(r)) return;
-    const cand = running.filter((h) => h.id !== r && h.jockey && !isHelper(h.id));
+    const cand = running.filter((h) => h.id !== r && h.jockey && !isHelper(h.id) && !amico(h));
     if (!cand.length) return;
     const helper = cand[Math.floor(Math.random() * cand.length)];
     cmp.accordi.push({ helper: helper.id, para: r, sponsor: c.id, amount: accordoCost(helper.jockey) });
   });
+}
+
+// Quanto è probabile che una Contrada accetti la proposta.
+function probAccordo(cmp, h, sel) {
+  // RIFIUTO: base 30%. Ma chi monta un BOMBOLONE dice spesso NO alle
+  // proposte che lo fanno PERDERE (lasciami vincere/passare, para, ecc.):
+  // con quel cavallo vuole correre per vincere → accetta solo il 25%.
+  const PERDENTI = ["vinci", "passa", "interno", "para", "paraInterno", "curvaAddosso", "paraRallenta", "paraCanapi"];
+  const perdente = sel.some((id) => PERDENTI.indexOf(id) >= 0);
+  // Si dice di sì più facilmente: in Piazza i denari parlano, e il no
+  // secco rendeva quasi inutile spendere. (Era 0.7 / 0.25.)
+  let pAccetta = (h.horseTier === "bombolone" && perdente) ? 0.40 : 0.85;
+  // GIÀ SCHIERATA col favorito. Non è un no automatico: dipende da cosa chiedi.
+  //  · se chiedi SOLO di parare la tua rivale, e la tua rivale NON è il capo con
+  //    cui si è schierata, non le costa nulla — anzi fa un favore al suo partito:
+  //    accetta volentieri;
+  //  · se invece le chiedi qualcosa che aiuta TE a vincere (o di parare proprio
+  //    il suo capo), è in conflitto col patto che ha già preso: quasi sempre no,
+  //    ma qualcuna si lascia comprare lo stesso.
+  if (inFazioneAvversaria(cmp, h.id)) {
+    const ANTI_RIVALE = ["para", "nerbaRiv", "paraInterno", "curvaAddosso", "paraRallenta", "paraCanapi"];
+    const soloAntiRivale = sel.length > 0 && sel.every((id) => ANTI_RIVALE.indexOf(id) >= 0);
+    const rivaleId = cmp.rival && cmp.rival.id;
+    const capoId = cmp.fazione && cmp.fazione.capo;
+    if (soloAntiRivale && rivaleId && rivaleId !== capoId) pAccetta = Math.max(pAccetta, 0.88);
+    else pAccetta = Math.min(pAccetta, 0.35);
+  }
+  return pAccetta;
 }
 
 // Schermata ACCORDI. spectate=false (PLAY): proposte ricevute + manda proposte
@@ -7820,7 +7871,7 @@ function campaignAccordiScreen(spectate) {
       cmp.incomingAccordi.forEach((p) => {
         const finLabels = (p.obiettivi || []).map((id) => (ACCORDO_OBIETTIVI.find((o) => o.id === id) || {}).label).filter(Boolean).join(" · ");
         const html = p.type === "aiuto"
-          ? `<b>${p.fromName}</b> · ti dà <b>${p.importo}</b> se vince${finLabels ? `<div style="opacity:.7;font-size:12px;margin-top:2px">Vuole: ${finLabels}</div>` : ""}`
+          ? `<b>${p.fromName}</b>${tagAmico(p.from)} · ti dà <b>${p.importo}</b> se vince${finLabels ? `<div style="opacity:.7;font-size:12px;margin-top:2px">Vuole: ${finLabels}</div>` : ""}`
           : `<b>${p.fromName}</b> <span style="opacity:.6">(non corre)</span> · <b>${p.importo}</b> <span style="opacity:.7">se pari la ${p.targetName}</span>`;
         let btn;
         if (p.decided === "yes") btn = disabledBtn("Accettato ✓", "#2e6b46");
@@ -7831,13 +7882,17 @@ function campaignAccordiScreen(spectate) {
           const wrap2 = document.createElement("div"); wrap2.style.cssText = "display:flex;gap:6px;flex:0 0 auto";
           const ok = mkBtn("Accetta"); ok.style.background = "#2e6b46";
           ok.addEventListener("click", () => {
+            if (state.stanza) { mandaFase({ k: "risposta", i: p.id, si: true }); return; }
             cmp.accordi.push(p.type === "aiuto"
               ? { helper: myId, beneficiary: p.from, amount: p.importo, obiettivi: p.obiettivi }
               : { helper: myId, para: p.target, sponsor: p.from, amount: p.importo });
             p.decided = "yes"; render();
           });
           const no = mkBtn("Rifiuta"); no.style.background = "#7a2a2a";
-          no.addEventListener("click", () => { p.decided = "no"; render(); });
+          no.addEventListener("click", () => {
+            if (state.stanza) { mandaFase({ k: "risposta", i: p.id, si: false }); return; }
+            p.decided = "no"; render();
+          });
           wrap2.append(ok, no); btn = wrap2;
         }
         box.appendChild(mkRow(p.from, html, btn));
@@ -7860,10 +7915,13 @@ function campaignAccordiScreen(spectate) {
         let btn;
         if (allied) btn = disabledBtn(spectate ? "Ingaggiata ✓" : "Alleata ✓", "#2e6b46");
         else if (h._accRefused) btn = disabledBtn("Ha rifiutato");
+        else if (cmp.attese && cmp.attese[h.id]) btn = disabledBtn("Aspetto risposta…", "#8a5a1c");
+        else if (cmp.impegnate && cmp.impegnate[h.id]) btn = disabledBtn("Già impegnata");
+        else if (cmp.soloRisposte) btn = disabledBtn("Tempo scaduto");
         else if (cost > budget) {
           // Non e' piu' un tasto morto: se vuoi quella Contrada, uno spot ti da'
           // i denari che ti mancano e il tasto diventa vero.
-          if (spotDisponibile()) {
+          if (spotPossibile()) {
             btn = tastoSpot(`${cost} · trova i denari`);
             btn.addEventListener("click", () => spotPerDenari(myId, cost - budget,
               `Ti mancano ${cost - budget} denari per ${h.name}`, () => render()));
@@ -7907,7 +7965,7 @@ function campaignAccordiScreen(spectate) {
           ctrl.style.cssText = "display:flex;flex-direction:column;gap:4px;flex:0 0 auto;align-items:flex-end;min-width:240px";
           const openBtn = mkBtn(`Proponi · ${cost}`);
           const conFin = (id) => (cmp.accordi || []).filter((a) => a.beneficiary === myId
-            && a.obiettivi && a.obiettivi.indexOf(id) >= 0).length;
+            && a.obiettivi && a.obiettivi.indexOf(id) >= 0).length + (cmp.chieste && cmp.chieste.includes(id) ? 1 : 0);
           const internoPresi = conFin("interno");
           const passaPresi = conFin("passa");
           const obiettivi = ACCORDO_OBIETTIVI.filter((o) => (!o.rivalOnly || rivalRunning)   // "marca la rivale" solo se corre
@@ -7926,30 +7984,8 @@ function campaignAccordiScreen(spectate) {
               onConferma: (sel) => {
                 const c = accordoCostSel(j, sel);
                 if (c > contradaBudget(myId)) return;
-                // RIFIUTO: base 30%. Ma chi monta un BOMBOLONE dice spesso NO alle
-                // proposte che lo fanno PERDERE (lasciami vincere/passare, para, ecc.):
-                // con quel cavallo vuole correre per vincere → accetta solo il 25%.
-                const PERDENTI = ["vinci", "passa", "interno", "para", "paraInterno", "curvaAddosso", "paraRallenta", "paraCanapi"];
-                const perdente = sel.some((id) => PERDENTI.indexOf(id) >= 0);
-                // Si dice di sì più facilmente: in Piazza i denari parlano, e il no
-                // secco rendeva quasi inutile spendere. (Era 0.7 / 0.25.)
-                let pAccetta = (h.horseTier === "bombolone" && perdente) ? 0.40 : 0.85;
-                // GIÀ SCHIERATA col favorito. Non è un no automatico: dipende da cosa chiedi.
-                //  · se chiedi SOLO di parare la tua rivale, e la tua rivale NON è il capo con
-                //    cui si è schierata, non le costa nulla — anzi fa un favore al suo partito:
-                //    accetta volentieri;
-                //  · se invece le chiedi qualcosa che aiuta TE a vincere (o di parare proprio
-                //    il suo capo), è in conflitto col patto che ha già preso: quasi sempre no,
-                //    ma qualcuna si lascia comprare lo stesso.
-                if (inFazioneAvversaria(cmp, h.id)) {
-                  const ANTI_RIVALE = ["para", "nerbaRiv", "paraInterno", "curvaAddosso", "paraRallenta", "paraCanapi"];
-                  const soloAntiRivale = sel.length > 0 && sel.every((id) => ANTI_RIVALE.indexOf(id) >= 0);
-                  const rivaleId = cmp.rival && cmp.rival.id;
-                  const capoId = cmp.fazione && cmp.fazione.capo;
-                  if (soloAntiRivale && rivaleId && rivaleId !== capoId) pAccetta = Math.max(pAccetta, 0.88);
-                  else pAccetta = Math.min(pAccetta, 0.35);
-                }
-                if (Math.random() < pAccetta) { spendBudget(myId, c); cmp.accordi.push({ helper: h.id, beneficiary: myId, amount: c, prepaid: true, obiettivi: sel }); }
+                if (state.stanza) { mandaFase({ k: "proposta", a: h.id, obiettivi: sel }); return; }
+                if (Math.random() < probAccordo(cmp, h, sel)) { spendBudget(myId, c); cmp.accordi.push({ helper: h.id, beneficiary: myId, amount: c, prepaid: true, obiettivi: sel }); }
                 else h._accRefused = true;
                 render();
               },
@@ -7964,9 +8000,11 @@ function campaignAccordiScreen(spectate) {
     }
 
     const go = document.createElement("button"); go.className = "cmp-btn"; go.textContent = "Agli accordi con i fantini →";
-    go.addEventListener("click", () => { closeCampaignOverlay(); campaignAIAccordi(); campaignCorruptionScreen(); });
+    if (state.stanza) tastoFinitoStanza(go, cmp.soloRisposte);
+    else go.addEventListener("click", () => { closeCampaignOverlay(); campaignAIAccordi(); campaignCorruptionScreen(); });
     panel.append(k, t, sub, voci, cols, go);
   });
+  cmp.ridisegna = render;
   render();
 }
 
@@ -8398,12 +8436,24 @@ const HORSE_VOTE_MAX = 12;    // voti per Capitano
 const HORSE_VOTE_RUN = 10;    // cavalli che corrono
 function beginSceltaCavalli() {
   const cmp = state.campaign;
-  const pool = shuffleInPlace([...TRATTA_HORSE_NAMES]).slice(0, HORSE_VOTE_POOL).map((name) => ({
-    name, tier: (HORSE_ROSTER[name] || { tier: "bono" }).tier,
-  }));
+  const pool = poolVotoCavalli();
   // Voti dei 9 (circa) Capitani AI PRE-calcolati: si mostreranno LIVE, uno alla volta,
   // mentre voti (pesano la fascia con un po' di casualità).
   const aiCaptains = Math.max(1, (cmp.currentDraw || []).filter((c) => c.id !== cmp.contrada.id).length);
+  const perCaptain = votiCapitani(pool, aiCaptains);
+  cmp.horseVote = { pool, votes: new Set(), selected: null, aiCaptains, perCaptain, revealed: 0 };
+  // La camera resta sul Palazzo (l'estrazione ha già tolto la timeline → statica).
+  showScreen(null);
+  setHudVisible(false);
+  buildSceltaCavalliUI();
+  startAICaptainReveal();
+}
+function poolVotoCavalli() {
+  return shuffleInPlace([...TRATTA_HORSE_NAMES]).slice(0, HORSE_VOTE_POOL).map((name) => ({
+    name, tier: (HORSE_ROSTER[name] || { tier: "bono" }).tier,
+  }));
+}
+function votiCapitani(pool, aiCaptains) {
   const perCaptain = [];
   for (let k = 0; k < aiCaptains; k += 1) {
     // Ogni capitano ha un GUSTO diverso: ~40% sono "brennaioli" (fedeli/economi) che
@@ -8414,16 +8464,12 @@ function beginSceltaCavalli() {
     perCaptain.push(pool.map((h) => ({ name: h.name, s: (w[h.tier] || 2) + Math.random() * 2.9 }))
       .sort((a, b) => b.s - a.s).slice(0, HORSE_VOTE_MAX).map((x) => x.name));
   }
-  cmp.horseVote = { pool, votes: new Set(), selected: null, aiCaptains, perCaptain, revealed: 0 };
-  // La camera resta sul Palazzo (l'estrazione ha già tolto la timeline → statica).
-  showScreen(null);
-  setHudVisible(false);
-  buildSceltaCavalliUI();
-  startAICaptainReveal();
+  return perCaptain;
 }
 
 // I voti dei Capitani AI già RIVELATI per un cavallo (0..aiCaptains) — usato live.
 function aiVotesRevealed(hv, name) {
+  if (hv.tot) return Math.max(0, (hv.tot[name] || 0) - (hv.contati.has(name) ? 1 : 0));   // con gli amici: i voti degli altri
   let c = 0;
   for (let k = 0; k < hv.revealed; k += 1) if (hv.perCaptain[k].indexOf(name) >= 0) c += 1;
   return c;
@@ -8544,6 +8590,7 @@ function toggleHorseVote(name) {
   const v = state.campaign.horseVote.votes;
   if (v.has(name)) v.delete(name);
   else if (v.size < HORSE_VOTE_MAX) v.add(name);
+  if (state.stanza) mandaFase({ k: "voto", nomi: [...v] });
   refreshHorseVoteUI();
 }
 
@@ -8581,6 +8628,7 @@ function refreshHorseVoteUI(animate) {
     // Spento e basta non si capiva: chi arriva la prima volta lo toccava e non
     // succedeva niente. Ora il tasto dice cosa manca.
     btn.textContent = v.size === 0 ? "Vota almeno un cavallo" : "Conferma i voti →";
+    if (ioProntoStanza()) { btn.disabled = true; btn.textContent = ASPETTO_ALTRI; }
   }
 }
 
@@ -8601,6 +8649,7 @@ function tallyHorseVotes(cmp) {
 }
 
 function confirmSceltaCavalli() {
+  if (state.stanza) { prontoStanza(); return; }
   const cmp = state.campaign;
   cmp.horseVote.revealed = cmp.horseVote.aiCaptains;   // rivela tutti (conteggi mostrati = finali)
   cmp.horseVote.selected = tallyHorseVotes(cmp);   // i 10 che corrono → li userà la Tratta
@@ -8624,6 +8673,7 @@ function beginTratta() {
   try { stopPalioSounds(); } catch (e) { /* niente */ }
   clearConfetti();
   createEntrants();                       // i 10 cavalli/Contrade in gara (giocatore incluso)
+  if (state.stanza) { schieraTratta(accoppiateStanza()); return; }   // con gli amici il sorteggio l'ha già fatto chi ha aperto la stanza
   // In Campagna i 10 cavalli sono quelli VOTATI dai Capitani (scelta-cavalli);
   // altrimenti (paliata veloce) sorteggio casuale dal roster. Fasce SEMPRE in
   // ordine sparso: mai "prima tutti i bomboloni e poi gli altri".
@@ -8683,6 +8733,9 @@ function beginTratta() {
       if (bianchi > 3) applyMantoColor(p.entrant, MANTO_GRIGIO);
     }
   });
+  schieraTratta(pairings);
+}
+function schieraTratta(pairings) {
   state.tratta = { pairings };
   // Da qui in poi i barberi sono "in attesa di assegnazione": niente spennacchiera
   // finche' il mossiere non chiama la Contrada. Vale sia per i cavalli gia' in
@@ -9099,6 +9152,7 @@ function trattaAllRevealed() {
   const skip = document.getElementById("trattaSkipBtn");
   const go = document.getElementById("trattaGoBtn");
   if (skip) skip.style.display = "none";
+  if (state.stanza) { prontoStanza(); return; }
   if (go) go.style.display = "";
 }
 
@@ -9158,7 +9212,7 @@ function setupQuickEconomy() {
   };
 }
 
-function endTratta() {
+function chiudiTratta() {
   const pres = document.getElementById("trattaPresenta"); if (pres) pres.remove();
   const T = state.tratta && state.tratta.timeline;
   if (T) {
@@ -9171,6 +9225,9 @@ function endTratta() {
   }
   if (state.trattaObjects) state.trattaObjects.grp.visible = false;
   const hud = document.getElementById("trattaHud"); if (hud) hud.remove();
+}
+function endTratta() {
+  chiudiTratta();
   // Paliata veloce (o non-campagna): l'economia one-off è già stata creata prima
   // della scelta cavalli; qui si crea SOLO se manca (percorsi che saltano l'estrazione),
   // altrimenti si azzererebbero budget/accordi appena impostati.
@@ -9363,7 +9420,7 @@ function accordiCount(cmp, id) {
   return n;
 }
 function accordiSpeedMult(horse) {
-  const cmp = state.campaign;
+  const cmp = state.stanza ? state.stanza.eco : state.campaign;
   if (!cmp || !cmp.active || !horse || horse.isRincorsa) return 1;
   return 1 + Math.min(ACCORDI_SPEED_CAP, ACCORDI_SPEED_K * accordiCount(cmp, horse.id));
 }
@@ -9390,6 +9447,7 @@ function beginSceltaFantino() {
   // — scelta/ingaggio del fantino → accordi → corruzione — in loop, finché non
   // suona il Sunto alla mossa (startMossa fa stopPalioSounds e la interrompe).
   try { playPalioSound("MARCIADELPALIOCONTAMBURI.m4a", { volume: 0.42, loop: true }); } catch (e) { /* niente */ }
+  if (state.stanza) return;      // con gli amici tempo e scelte li tiene chi ha aperto la stanza
   // Countdown 45s: puoi scegliere e CAMBIARE il fantino finché non scade (o finché
   // non premi Conferma). Allo scadere si chiude con la scelta corrente (vedi
   // finalizeScelta, che assegna d'ufficio se non hai scelto).
@@ -9422,7 +9480,11 @@ function fantinoRifiuta(j) {
   if (!p || !j) return false;
   state.scelta.rifiuti = state.scelta.rifiuti || {};
   if (state.scelta.rifiuti[j.nick] !== undefined) return state.scelta.rifiuti[j.nick];
-  const tier = p.horseTier || "bono";
+  const esito = Math.random() < probRifiutoFantino(j, p.horseTier || "bono");
+  state.scelta.rifiuti[j.nick] = esito;
+  return esito;
+}
+function probRifiutoFantino(j, tier) {
   // forza del fantino, 0..1 (le stat vanno da 3 a 15 sommate)
   const forza = clamp((jockeyStrength(j) - 3) / 12, 0, 1);
   let prob = 0;
@@ -9430,10 +9492,10 @@ function fantinoRifiuta(j) {
   else if (tier === "bono") prob = forza * 0.18;       // fino al 18% solo per i top
   // il fedelissimo (ingaggio 0) non rifiuta mai: è quello che monta sempre
   if ((j.ingaggio || 0) === 0) prob = 0;
-  const esito = Math.random() < prob;
-  state.scelta.rifiuti[j.nick] = esito;
-  return esito;
+  return prob;
 }
+// Con gli amici la lista dei fantini è quella di chi ha aperto la stanza.
+function fantiniInScelta() { const F = state.stanza && state.stanza.fase; return (F && F.lista) || JOCKEYS; }
 
 function availableJockeys() {
   return JOCKEYS.filter((j) => !state.scelta.taken[j.nick] && !fantinoSqualificato(j.nick));
@@ -9550,7 +9612,7 @@ function refreshSfBudget() {
   const refund = cur ? (cur.ingaggio || 0) : 0;
   document.querySelectorAll("#sfGrid .sf-card").forEach((card) => {
     if (card.classList.contains("taken") || card.classList.contains("mine")) { card.classList.remove("nofunds"); return; }
-    const j = JOCKEYS.find((x) => x.nick === card.dataset.nick); if (!j) return;
+    const j = fantiniInScelta().find((x) => x.nick === card.dataset.nick); if (!j) return;
     card.classList.toggle("nofunds", (j.ingaggio || 0) > b + refund);
   });
 }
@@ -9559,6 +9621,7 @@ function refreshSfBudget() {
 // più economico che puoi permetterti, forza l'ingaggio delle AI rimaste, blocca e
 // va alle accoppiate.
 function finalizeScelta() {
+  if (state.stanza) { prontoStanza(); return; }
   if (!state.scelta || state.scelta.done) return;
   state.scelta.done = true;
   clearInterval(state.scelta.countdown);
@@ -9665,13 +9728,13 @@ function buildSceltaFantinoUI() {
   if (confirmBtn) confirmBtn.addEventListener("click", finalizeScelta);
   const grid = document.getElementById("sfGrid");
   const player = getPlayer();
-  JOCKEYS.forEach((j) => {
+  fantiniInScelta().forEach((j) => {
     const card = document.createElement("button");
     card.type = "button"; card.className = "sf-card"; card.dataset.nick = j.nick;
     if (ing && (j.ingaggio || 0) > budget) card.classList.add("nofunds");
     // Bloccato: ha montato per la RIVALE negli ultimi 3 palii → non può montare da te.
     // Squalificato: ha accumulato tre avvertimenti e salta questo Palio.
-    const squal = fantinoSqualificato(j.nick);
+    const squal = !state.stanza && fantinoSqualificato(j.nick);
     const locked = fantinoBloccatoPerGiocatore(j.nick) || squal;
     if (locked) card.classList.add("locked");
     card.innerHTML =
@@ -9688,13 +9751,14 @@ function buildSceltaFantinoUI() {
       + '<div class="sf-stat"><span>Fedeltà</span>' + statPips(j.fedelta || 3) + '</div>'
       + '<div class="sf-taken"></div>';
     card.addEventListener("click", () => {
+      if (state.stanza) { chiamaFantinoStanza(j, card); return; }
       // Non te lo puoi permettere: invece di un tasto morto, lo spot ti da' i
       // denari che mancano e poi la scelta prosegue normalmente (il fantino puo'
       // comunque rifiutare: quello non si compra).
       if (card.classList.contains("nofunds")) {
         const io_ = getPlayer();
         const manca = (j.ingaggio || 0) - (io_ ? contradaBudget(io_.id) : 0);
-        if (io_ && spotDisponibile() && manca > 0) {
+        if (io_ && spotPossibile() && manca > 0) {
           spotPerDenari(io_.id, manca, `Ti mancano ${manca} denari per ingaggiare ${nickUp(j.nick)}`,
             () => { try { refreshSfBudget(); } catch (e) { /* niente */ } });
         } else toastMsg("Non hai abbastanza denari per questo fantino.");
@@ -9704,23 +9768,23 @@ function buildSceltaFantinoUI() {
       if (fantinoBloccatoPerGiocatore(j.nick)) { toastMsg("Questo fantino ha montato per la rivale: non è disponibile per 3 palii."); return; }
       if (card.classList.contains("rifiutato")) { toastMsg("Questo fantino ti ha già detto di no."); return; }
       // Col cavallo scarso può rifiutare: lo scopri solo quando lo chiami.
-      if (fantinoRifiuta(j)) {
-        card.classList.add("rifiutato");
-        const cr = document.createElement("div");
-        cr.className = "sf-cross";
-        cr.title = "Ha rifiutato: non monta il tuo cavallo";
-        cr.textContent = "✕";
-        card.appendChild(cr);
-        const av = document.createElement("div");
-        av.className = "sf-rifiuto";
-        av.textContent = "HA RIFIUTATO";
-        card.appendChild(av);
-        return;
-      }
+      if (fantinoRifiuta(j)) { segnaFantinoRifiuto(card); return; }
       pickPlayerJockey(j);
     });
     grid.appendChild(card);
   });
+}
+function segnaFantinoRifiuto(card) {
+  card.classList.add("rifiutato");
+  const cr = document.createElement("div");
+  cr.className = "sf-cross";
+  cr.title = "Ha rifiutato: non monta il tuo cavallo";
+  cr.textContent = "✕";
+  card.appendChild(cr);
+  const av = document.createElement("div");
+  av.className = "sf-rifiuto";
+  av.textContent = "HA RIFIUTATO";
+  card.appendChild(av);
 }
 
 // Accoppiate finali: Contrada — Cavallo — Fantino, poi "Vai agli accordi".
@@ -9767,7 +9831,7 @@ function updateTratta(dt, time) {
   }
   // Estrazione in DUE TEMPI: wait → CAVALLO (nome+fascia) → pausa → CONTRADA.
   if (T.phase !== "done") {
-    T.timer -= dt;
+    T.timer -= state.stanza ? dt * STANZA_TRATTA_SVELTA : dt;
     if (T.timer <= 0) {
       const pairings = state.tratta.pairings;
       if (T.phase === "presenta") {
@@ -10195,6 +10259,7 @@ function startMossa(fromTratta = false) {
     horse.objLetWin = false;                       // finalità: lascia vincere il beneficiario
     horse.corruptPerdi = false;                    // corruzione "non provare a vincere": rallenta nel finale
     horse.friendlyToPlayer = false;               // alleato/corrotto: non dà fastidio al giocatore
+    horse.amici = null;                           // …e con gli amici: a chi non dà fastidio
     horse.paraInRace = null;                       // (assisti) va davanti a questa Contrada per pararla in corsa
     horse.noMossaTarget = null;                    // fantino corrotto: a chi NON deve dare la mossa se va di rincorsa
     horse.objCasino = false; horse.casinoOn = false; horse.casinoT = undefined; horse.casinoBersaglio = null;   // casino a pagamento
@@ -10472,6 +10537,8 @@ function startMossa(fromTratta = false) {
       });
     }
   }
+
+  if (padroneStanza()) accordiInCorsaStanza();     // gli stessi patti, per ogni amico della stanza
 
   // ── Estrazione/chiamata ai canapi: TUTTE le 9 Contrade (GIOCATORE COMPRESO)
   // fanno il TONDINO e vengono chiamate UNA ALLA VOLTA, in ordine di posta
@@ -12017,7 +12084,7 @@ function updateMossa(dt, time) {
       // laterale, contatti. L'INTENSITÀ della rivalità scala tutto: quelle molto
       // forti (Oca-Torre, Aquila-Pantera…) arrivano a sacrificare la partenza.
       const rivalMap = RIVALS[horse.id] || {};
-      const rival = state.horses.find((o) => o !== horse && o.called && !o.entering && rivalMap[o.id] && !(horse.friendlyToPlayer && o.player));
+      const rival = state.horses.find((o) => o !== horse && o.called && !o.entering && rivalMap[o.id] && !amicoDi(horse, o));
       if (rival && tension) {
         const k = rivalMap[rival.id];
         // Rivali PIÙ AGGRESSIVE: marcatura più stretta (offset ridotto), pressione
@@ -12687,7 +12754,7 @@ function updateRincorsa(rincorsa, dt) {
           // e la RIVALE è girata (mossa storta per loro, buona per te).
           const you = findRun(rincorsa.allyBeneficiaryId);
           const fav = findRun(rincorsa.allyTargetId);
-          const riv = cmpR && cmpR.rival ? findRun(cmpR.rival.id) : null;
+          const riv = cmpR && cmpR.rival ? findRun(cmpR.rival.id) : state.stanza ? findRun(topRunningRivalId(rincorsa.allyBeneficiaryId)) : null;
           if (you) {
             const youReady = Math.abs(you.mossaTurn || 0) < 0.22 && you.mossaProgress > MOSSA_FRONT_LIMIT - 2.6 && (you.nervousnessCurrent || 0) < 0.7;
             if (youReady && (!fav || isTurned(fav)) && (!riv || isTurned(riv))) {
@@ -13909,7 +13976,7 @@ function updateAiHorse(horse, dt, time) {
       && Math.abs((player.progress || 0) - (horse.progress || 0)) < 3.2
       && nerbabile(horse, player, "race")   // il giocatore davanti non si nerba (niente «molla»)
       && Math.abs((player.lane || 0) - (horse.lane || 0)) < 3.4;
-    if (plAccanto && aggroVsPlayerActive() && (horse.harassLeft || 0) <= 0 && (horse.harassCd || 0) <= 0 && !horse.friendlyToPlayer) {
+    if (plAccanto && aggroVsPlayerActive() && (horse.harassLeft || 0) <= 0 && (horse.harassCd || 0) <= 0 && !amicoDi(horse, player)) {
       const vsRiv = rivalIntensity(horse.id, player.id) > 0 || rivalIntensity(player.id, horse.id) > 0;
       // Dal 12/11 (Simone) le raffiche le tirano SOLO la rivale e chi ha il bombolone.
       if ((vsRiv || horse.horseTier === "bombolone") && Math.random() < dt * 0.55) horse.harassLeft = 3 + (Math.random() < 0.5 ? 1 : 0);   // 3-4 colpi
@@ -14135,7 +14202,7 @@ function updateAiHorse(horse, dt, time) {
       let rival = null, rk = 0;
       for (const o of state.horses) {
         const k = rMap[o.id]; if (!k) continue;
-        if (horse.friendlyToPlayer && o.player) continue;   // alleato/corrotto: NON marca TE
+        if (amicoDi(horse, o)) continue;                    // alleato/corrotto: NON marca TE
         const dp = o.progress - horse.progress;         // >0 = rivale davanti
         if (dp > -HORSE_BLOCK_LENGTH * 0.6 && dp < HORSE_BLOCK_LENGTH * 3.2) { rival = o; rk = k; break; }
       }
@@ -17461,7 +17528,7 @@ function teleApri() {
 // Segue il cambio di fase del gioco (chiamata a ogni giro di update): apre la riga
 // all'uscita dal menu, la chiude all'arrivo o al ritorno al menu (= abbandono).
 function teleSeguiFase() {
-  if (ospiteStanza()) return;
+  if (state.stanza && state.stanza.ruolo === "ospite") return;      // il palio con gli amici lo conta chi ha aperto la stanza
   const m = state.mode;
   if (m === state.teleModo) return;
   const prima = state.teleModo;
@@ -17673,7 +17740,7 @@ function teleAvvia() {
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-// PALIO CON GLI AMICI (Simone 24/12) — fino a 4 giocatori veri, ognuno da casa sua.
+// PALIO CON GLI AMICI (Simone 24/12) — fino a 8 giocatori veri, ognuno da casa sua.
 // Tutta la simulazione gira sul computer di chi apre la stanza (il «padrone»): i
 // cavalli degli amici li guidano i comandi che arrivano dalla rete. Gli altri (gli
 // «ospiti») ricevono le posizioni 20 volte al secondo e quello che succede (suoni,
@@ -17683,7 +17750,7 @@ function teleAvvia() {
 // Senza stanza (state.stanza = null) niente di questo entra in gioco.
 // ══════════════════════════════════════════════════════════════════════════════
 const STANZA_FOTO_MS = 48;          // ogni quanto partono le posizioni
-const STANZA_SORTEGGIO_S = 10;      // quanto resta la schermata delle accoppiate
+const STANZA_POSTI = 8;             // chi apre la stanza + 7 amici
 const STANZA_MUTO_MS = 900;         // senza comandi da un amico per tanto: mani ferme
 const SUONI_STANZA = { playPalioSound, fadePalioSound, stopSuoniCorsa, playStartMossa, playMortaretto, playCrowd, playTrombetti };
 
@@ -17773,36 +17840,16 @@ function assegnaGuide() {
 function vestiSorte() {
   state.stanza.sorte.forEach((q, i) => {
     const h = state.horses[i], c = q.cavallo, j = q.fantino;
+    if (!c) return;
     h.earNumber = c.earNumber; h.horseName = c.horseName; h.horseTier = c.tier;
     h.staminaMax = h.stamina = c.stamina; h.staminaBase = undefined; h.nervousnessBase = undefined;
     h.turnsStat = c.turns || 3; h.potenza = c.potenza || 3; h.calma = c.calma || 3;
     h.scossoStamina = c.scossoStamina || 0; h.terzoGiroStamina = c.terzoGiroStamina || 0;
     applyMantoColor(h, q.manto);
+    if (!j) return;           // alla Tratta il fantino non c'è ancora
     h.jockey = j; h.jkMossa = j.mossa; h.jkDifesa = j.difesa; h.jkTerzo = j.terzo;
     h.reactivity = clamp(0.3 + (j.mossa - 1) * 0.16, 0.2, 0.98);
     h.stability = clamp(0.28 + (j.mossa - 1) * 0.16, 0.2, 0.98);
-  });
-}
-// Cavalli e fantini a sorte (Simone 24/12), nessuna spesa. I fantini si pescano fra
-// i 14 più bravi, così nessuno si ritrova con uno scarso.
-function tiraSorte() {
-  const S = state.stanza;
-  const umani = S.giocatori.filter((g) => g.collegato && g.contrada);
-  const prese = new Set(umani.map((g) => g.contrada));
-  const altre = shuffleInPlace(CONTRADE.filter((c) => !prese.has(c.id))).slice(0, 10 - umani.length);
-  const cavalli = shuffleInPlace(enforceTierCaps(shuffleInPlace(generateTrattaHorses())));
-  const fantini = shuffleInPlace(JOCKEYS.slice().sort((a, b) => jockeyStrength(b) - jockeyStrength(a)).slice(0, 14));
-  let bianchi = 0;
-  return [
-    ...umani.map((g) => ({ contrada: g.contrada, guida: g.id, nome: g.nome })),
-    ...altre.map((c) => ({ contrada: c.id, guida: null, nome: "" })),
-  ].map((q, i) => {
-    const c = cavalli[i];
-    let manto = mantoDi(c.horseName) || MANTI_FISSI[c.horseName] || pickMantoGlb();
-    if (manto === MANTO_BIANCO && (bianchi += 1) > 3) manto = MANTO_GRIGIO;
-    return { ...q, manto, fantino: fantini[i],
-      cavallo: { earNumber: c.earNumber, horseName: c.horseName, tier: c.tier, stamina: c.stamina, turns: c.turns, potenza: c.potenza,
-        calma: c.calma, scossoStamina: c.scossoStamina, terzoGiroStamina: c.terzoGiroStamina } };
   });
 }
 // Dopo la mossa falsa chi era caduto torna in sella, e chi guidava riprende i comandi.
@@ -17843,7 +17890,7 @@ const MOTIVI_STANZA = {
   "nessuna-risposta": "Nessuna risposta: chi ha aperto la stanza deve tenere la pagina davanti.",
   "collegamento": "Non riesco a collegarmi. Prova con un'altra rete (meglio il Wi-Fi di casa).",
   "padrone-uscito": "Chi ha aperto la stanza è uscito: il palio finisce qui.",
-  "piena": "La stanza è già piena: massimo 4 giocatori.",
+  "piena": "La stanza è già piena: massimo 8 giocatori.",
   "espulso": "Sei uscito dalla stanza.",
   "doppio": "Sei entrato da un'altra pagina: qui la stanza si chiude.",
   "troppi-tentativi": "Troppi tentativi: aspetta qualche minuto e riprova.",
@@ -17881,7 +17928,7 @@ function apriDaPadrone(nome, scelta) {
     onCodice: (codice) => {
       if (state.stanza !== S) return;
       S.codice = codice;
-      if (!S.inPista && !S.timerVia) { if (!S.sala) { scelta.chiudi(); mostraSala(); } mandaSala(); }
+      if (!S.inPista && !S.prep) { if (!S.sala) { scelta.chiudi(); mostraSala(); } mandaSala(); }
     },
     onEntra: (id, n) => { if (state.stanza === S) entraAmico(id, n); },
     onEsce: (id) => { if (state.stanza === S) esceAmico(id); },
@@ -17904,7 +17951,7 @@ function entraDaOspite(codice, nome, scelta) {
     onAperta: () => { if (state.stanza === S) { S.io = S.rete.id; if (!S.sala && !S.inPista) { scelta.chiudi(); mostraSala(); } } },
     onMsg: (m) => { if (state.stanza === S) messaggioDalPadrone(m); },
     onFoto: (buf) => { if (state.stanza !== S || !S.inPista) return; const f = leggiFoto(buf); segnaRisposta(f); S.nastro.aggiungi(f); },
-    onStato: (t) => { if (state.stanza !== S) return; if (S.sala || S.inPista) avvisoStanza(t, 6); else scelta.stato(t); },
+    onStato: (t) => { if (state.stanza !== S) return; if (S.sala || S.inPista || S.fase) avvisoStanza(t, 6); else scelta.stato(t); },
     onChiusa: (motivo) => {
       if (state.stanza !== S) return;
       const dentro = S.sala || S.inPista || S.sorte;
@@ -17928,14 +17975,15 @@ function aggiornaSala() {
   const S = state.stanza;
   if (S.sala) S.sala.aggiorna({ codice: S.codice || "", giocatori: S.giocatori.map((g) => ({ ...g, io: g.id === S.io })), messaggio: S.messaggio || "" });
 }
-function mandaSala() {
-  const S = state.stanza;
-  S.rete.mandaTutti({ k: "sala", codice: S.codice, giocatori: S.giocatori, inCorsa: !!(S.inPista || S.timerVia) });
+function mandaSala(fuori) {              // fuori: a lui si dice che in questo palio non ha posto
+  const S = state.stanza, m = { k: "sala", codice: S.codice, giocatori: S.giocatori, inCorsa: !!(S.inPista || S.prep) };
+  S.rete.mandaTutti(m);
+  if (fuori && m.inCorsa) S.rete.manda(fuori, { ...m, fuori: true });
   aggiornaSala();
 }
 function scegliContrada(id, contrada) {
   const S = state.stanza, g = S.giocatori.find((x) => x.id === id);
-  if (!g || S.inPista || S.timerVia || !CONTRADE.some((c) => c.id === contrada)) return;
+  if (!g || S.inPista || S.prep || !CONTRADE.some((c) => c.id === contrada)) return;
   const presa = S.giocatori.find((x) => x !== g && x.contrada === contrada);   // chi arriva primo la prende
   if (presa && presa.collegato) { if (id !== S.io) S.rete.manda(id, { k: "rifiuto", contrada, nome: presa.nome }); mandaSala(); return; }
   if (presa) presa.contrada = null;
@@ -17946,8 +17994,8 @@ function entraAmico(id, nome) {
   const S = state.stanza;
   let g = S.giocatori.find((x) => x.id === id);
   if (!g) {
-    if (S.giocatori.length >= 4) {      // il posto di chi se n'è andato
-      const via = S.giocatori.findIndex((x) => !x.collegato);
+    if (S.giocatori.length >= STANZA_POSTI) {      // il posto di chi se n'è andato
+      const via = S.giocatori.findIndex((x) => !x.collegato && !(S.sorte && postoStanza(x.id)));      // chi corre ritrova il suo
       if (via >= 0) S.giocatori.splice(via, 1); else { S.rete.espelli(id); return; }
     }
     const sua = S.contrade[id];         // chi rientra ritrova la sua Contrada, se è libera
@@ -17961,16 +18009,22 @@ function entraAmico(id, nome) {
     if (h) riprendiCavallo(h);
     S.rete.manda(id, { k: "via", sorte: S.sorte, ripresa: true, fase: state.mode, scossi: state.horses.map((x, i) => (x.scosso ? i : -1)).filter((i) => i >= 0), vittoria: S.vittoria || null });
     avvisoStanza(`${g.nome} è tornato in sella`, 4);
-  } else if (S.timerVia && corre) {
-    S.rete.manda(id, { k: "sorteggio", sorte: S.sorte, secondi: Math.max(1, (S.viaAlle - performance.now()) / 1000) });
-  } else mandaSala();
+  } else if (S.prep && corre) {
+    S.rete.manda(id, vistaFase(id, true));
+    aggiornaFasi();
+  } else mandaSala(id);
   cercaAmici();
 }
 function esceAmico(id) {
   const S = state.stanza, g = S.giocatori.find((x) => x.id === id);
   if (!g) return;
   g.collegato = false;
-  if (S.inPista || S.timerVia) {
+  if (S.prep && postoStanza(id)) {           // prima della mossa: il posto resta suo, e per ora decide il computer
+    const mia = postoStanza(id).contrada;
+    S.eco.attese.filter((p) => p.a === mia).forEach((p) => { S.eco.attese.splice(S.eco.attese.indexOf(p), 1); respingiProposta(p); });
+    avvisoStanza(`${g.nome} non è più collegato: se torna ritrova il suo posto`, 5);
+    aggiornaFasi();
+  } else if (S.inPista) {
     const h = cavalloStanza(id);
     if (h) { staccaCavallo(h); avvisoStanza(`${g.nome} non è più collegato: il cavallo lo porta il computer`, 5); }
   } else {
@@ -17979,44 +18033,620 @@ function esceAmico(id) {
   }
   cercaAmici();
 }
-// Il server si interroga solo quando serve: in sala, o se in corsa manca qualcuno.
+// Il server si interroga solo quando serve: in sala, nelle fasi prima della mossa (chi
+// arriva tardi aspetta la rivincita), e in corsa solo se manca qualcuno. A sala piena si
+// guarda lo stesso, se no il nono non si sente dire «piena».
 function cercaAmici() {
   const S = state.stanza;
   const manca = S.sorte && S.sorte.some((q) => q.guida && q.guida !== S.io && !S.giocatori.some((g) => g.id === q.guida && g.collegato));
-  S.rete.cerca(!(S.inPista || S.timerVia) ? (S.giocatori.length < 4 ? 2000 : 4000) : manca ? 2500 : 0);   // sala piena: si guarda lo stesso, se no il quinto non si sente dire «piena»
+  const calma = S.prep || S.giocatori.length >= STANZA_POSTI;
+  S.rete.cerca(manca ? 2500 : S.inPista ? 0 : calma ? 4000 : 2000);
 }
 
 // ── si parte ─────────────────────────────────────────────────────────────────
 function siParteStanza() {
   const S = state.stanza;
-  if (!S || S.ruolo !== "padrone" || S.inPista || S.timerVia) return;
+  if (!S || S.ruolo !== "padrone" || S.inPista || S.prep) return;
   const dentro = S.giocatori.filter((g) => g.collegato);
   if (dentro.length < 2 || dentro.some((g) => !g.contrada)) return;
   const tetto = limitePaliiAttesaMs();
   if (tetto > 0) { avvisoStanza(testoAttesaLimite(tetto), 7); return; }
   segnaPalioIniziato();
   state.teleGioco = "amici";
-  state.selectedContrada = CONTRADE.find((c) => c.id === dentro.find((g) => g.id === S.io).contrada);
-  S.sorte = tiraSorte();
   S.vittoria = null;
-  S.viaAlle = performance.now() + STANZA_SORTEGGIO_S * 1000;
-  S.timerVia = setTimeout(() => { if (state.stanza === S) viaStanza(); }, STANZA_SORTEGGIO_S * 1000);
-  S.rete.mandaTutti({ k: "sorteggio", sorte: S.sorte, secondi: STANZA_SORTEGGIO_S });
-  mostraAccoppiate(STANZA_SORTEGGIO_S);
-  cercaAmici();
+  sorteContrade(dentro);
+  // Il tesoro è della stanza: si parte da 2000, e a ogni rivincita 500 in più a tutte.
+  if (S.tesoro) CONTRADE.forEach((c) => { S.tesoro[c.id] += PALIO_DENARI_OGNI_PALIO; });
+  else S.tesoro = Object.fromEntries(CONTRADE.map((c) => [c.id, STANZA_DENARI]));
+  S.eco = { active: true, contrada: null, accordi: [], corrupted: {}, corruptOrders: {}, fazione: { capo: null, membri: [] },
+    attese: [], fatte: [], arrivo: {}, no: {}, noFantini: {}, conta: 0 };
+  iniziaFase("estrazione");
 }
-function mostraAccoppiate(secondi) {
+// ── LE FASI PRIMA DELLA MOSSA (Simone 25/12) ─────────────────────────────────
+// Estrazione, voto dei cavalli, Tratta, fantini, accordi con le Contrade e coi
+// fantini, come in campagna ma tutti insieme. Decide sempre chi ha aperto la stanza:
+//   S.prep = la fase in corso, solo da lui (chi è pronto, scelte, tempo)
+//   S.fase = quello che si vede a QUESTO schermo, uguale per lui e per gli ospiti
+// Chi sceglie manda un ordine (mandaFase → ordineFase) e riceve la vista nuova
+// (vistaFase → riceviFase). Dove si sceglie ci sono 30 secondi; se finiscono tutti
+// prima si va avanti subito. Le schermate sono quelle di sempre.
+const STANZA_FASI = { estrazione: 30, voto: 30, tratta: 40, fantino: 30, accoppiate: 8, accordi: 30, proposte: 30, corruzione: 30 };
+const STANZA_SCELTE = ["voto", "fantino", "accordi", "proposte", "corruzione"];   // qui si vede il tempo che scorre
+const STANZA_ORDINI = ["pronto", "voto", "fantino", "proposta", "risposta", "corrompi"];
+const STANZA_TRATTA_SVELTA = 2;     // la Tratta con gli amici va al doppio: una trentina di secondi
+const STANZA_DENARI = 2000;         // il tesoro di ogni Contrada quando si apre la stanza
+const ASPETTO_ALTRI = "Aspetto gli altri…";
+const NOTE_STANZA = {
+  denari: "Non hai abbastanza denari.",
+  impegnata: "Si è già impegnata con un altro giocatore.",
+  preso: "Questo fantino l'ha appena preso un'altra Contrada.",
+  casino: "In questo palio ci sono già due che fanno casino ai canapi.",
+};
+function guidaDi(contrada) {
+  const S = state.stanza, q = S && S.sorte && S.sorte.find((x) => x.contrada === contrada);
+  return q && q.guida ? q : null;
+}
+function nomeAmico(contrada) { const q = guidaDi(contrada); return q && q.guida !== state.stanza.io ? q.nome || "" : ""; }
+function tagAmico(contrada) { const n = nomeAmico(contrada); return n ? ` <span style="color:#f0cb35">(${escapeHtml(n)})</span>` : ""; }
+function amicoDi(h, o) { return h.amici ? h.amici.includes(o.id) : !!(h.friendlyToPlayer && o && o.player); }
+function ioProntoStanza() { const S = state.stanza; return !!(S && S.fase && S.fase.ioPronto); }
+function postoStanza(id) { const S = state.stanza; return S.sorte ? S.sorte.find((q) => q.guida === id) || null : null; }
+function rivaleStanza(contrada) {          // la rivale più forte in gara; se non corre, quella di sempre
+  const m = RIVALS[contrada]; if (!m) return null;
+  const corre = (id) => state.stanza.sorte.some((q) => q.contrada === id);
+  const id = Object.keys(m).filter(corre).sort((a, b) => m[b] - m[a])[0] || Object.keys(m)[0];
+  return CONTRADE.find((c) => c.id === id) || null;
+}
+
+// ── chi ha aperto la stanza: le fasi ─────────────────────────────────────────
+function iniziaFase(fase, fisso = {}, altro = {}) {
+  const S = state.stanza, secondi = STANZA_FASI[fase];
+  spegniFase(S.prep);
+  const P = S.prep = { fase, n: S.nFase = (S.nFase || 0) + 1, scade: performance.now() + secondi * 1000, pronti: new Set(), fisso, orologi: [], ...altro };
+  // Un soffio in più: l'ultimo tocco di un amico può arrivare a tempo appena scaduto.
+  P.orologi.push(setTimeout(() => { if (state.stanza === S && S.prep === P) avantiFase(); }, secondi * 1000 + 400));
+  mandaFasi(true);
+  cercaAmici();
+  return P;
+}
+function spegniFase(P) {
+  if (!P) return;
+  clearTimeout(P.invio); P.invio = 0;
+  P.orologi.splice(0).forEach((t) => { clearTimeout(t); clearInterval(t); });
+}
+function connessi() {                       // chi corre e adesso è collegato
   const S = state.stanza;
-  if (S.sala) { S.sala.chiudi(); S.sala = null; }
-  const avanti = S.ruolo === "padrone" ? () => { if (state.stanza === S && S.timerVia) { clearTimeout(S.timerVia); viaStanza(); } } : null;
-  mostraSorteggio({ secondi, onAvanti: avanti, righe: S.sorte.map((q) => {
+  return S.sorte.filter((q) => q.guida && S.giocatori.some((g) => g.id === q.guida && g.collegato));
+}
+function mandaFasi(intera) {
+  const S = state.stanza;
+  S.rete.collegati().forEach(({ id }) => { const v = vistaFase(id, intera); if (v) S.rete.manda(id, v); });
+  riceviFase(vistaFase(S.io, intera));
+}
+function aggiornaFasi() {
+  const S = state.stanza, P = S.prep;
+  if (!P || P.invio) return;
+  P.invio = setTimeout(() => {              // i tocchi arrivano a raffica: si manda una vista sola
+    P.invio = 0;
+    if (state.stanza !== S || S.prep !== P) return;
+    mandaFasi(false);
+    if (tuttiPronti()) avantiFase();
+  }, 80);
+}
+function tuttiPronti() {
+  const S = state.stanza, P = S.prep;
+  if (P.fase === "proposte") return !S.eco.attese.length;
+  return connessi().every((q) => P.pronti.has(q.guida));
+}
+function avantiFase() {
+  const S = state.stanza, P = S.prep;
+  if (!P) return;
+  spegniFase(P);
+  if (P.fase === "estrazione") {
+    const pool = poolVotoCavalli(), capitani = votiCapitani(pool, S.sorte.filter((q) => !q.guida).length);
+    const F = iniziaFase("voto", { pool }, { pool, capitani, svelati: 0, voti: {} });
+    F.orologi.push(setInterval(() => { if (F.svelati < capitani.length) { F.svelati += 1; aggiornaFasi(); } }, 1100));
+  } else if (P.fase === "voto") {
+    abbinaCavalli(P);
+    iniziaFase("tratta", { ordine: shuffleInPlace(S.sorte.map((q, i) => i)) });
+  } else if (P.fase === "tratta") {
+    const buoni = JOCKEYS.filter((j) => !fantinoSqualificato(j.nick)), lista = (buoni.length >= 10 ? buoni : JOCKEYS).map((j) => ({ ...j }));
+    const F = iniziaFase("fantino", { lista }, { lista, presi: {}, no: {} });
+    const computer = shuffleInPlace(S.sorte.filter((q) => !q.guida));
+    computer.forEach((q, i) => F.orologi.push(setTimeout(() => {
+      if (S.prep === F) { ingaggiaComputer(F, q); aggiornaFasi(); }
+    }, 2500 + i * (22000 / computer.length) + Math.random() * 1500)));
+  } else if (P.fase === "fantino") {
+    chiudiIngaggi(P);
+    iniziaFase("accoppiate");
+  } else if (P.fase === "accoppiate") {
+    preparaAccordiStanza();
+    iniziaFase("accordi");
+  } else if (P.fase === "accordi" && S.eco.attese.length) {
+    iniziaFase("proposte");                 // qualcuno aspetta la risposta di un amico
+  } else if (P.fase === "accordi" || P.fase === "proposte") {
+    S.eco.attese.splice(0).forEach(respingiProposta);
+    campaignAIAccordi(S.eco);
+    iniziaFase("corruzione");
+  } else {
+    campaignAICorruption(S.eco);
+    viaStanza();
+  }
+}
+// Le dieci in gara: gli amici ci sono sempre, le altre a sorte.
+function sorteContrade(umani) {
+  const prese = new Set(umani.map((g) => g.contrada));
+  const altre = shuffleInPlace(CONTRADE.filter((c) => !prese.has(c.id)));
+  const S = state.stanza;
+  S.sorte = [
+    ...umani.map((g) => ({ contrada: g.contrada, guida: g.id, nome: g.nome })),
+    ...altre.slice(0, 10 - umani.length).map((c) => ({ contrada: c.id, guida: null, nome: "" })),
+  ];
+  const mescolate = shuffleInPlace(S.sorte.map((q) => q.contrada));
+  S.estr = { tipo: Math.random() < 0.5 ? "luglio" : "agosto", diritto: mescolate.slice(0, 7), drawn: mescolate.slice(7),
+    fuori: altre.slice(10 - umani.length).map((c) => c.id) };
+}
+// I dieci cavalli più votati, a sorte fra le Contrade.
+function abbinaCavalli(P) {
+  const conta = (nome) => P.capitani.filter((l) => l.includes(nome)).length + Object.values(P.voti).filter((l) => l.includes(nome)).length;
+  const scelti = P.pool.map((h) => ({ nome: h.name, voti: conta(h.name), r: Math.random() }))
+    .sort((a, b) => (b.voti - a.voti) || (b.r - a.r)).slice(0, HORSE_VOTE_RUN).map((x) => x.nome);
+  const cavalli = shuffleInPlace(enforceTierCaps(shuffleInPlace(trattaHorsesFromNames(scelti))));
+  let bianchi = 0;
+  state.stanza.sorte.forEach((q, i) => {
+    const c = cavalli[i];
+    q.manto = mantoDi(c.horseName) || MANTI_FISSI[c.horseName] || pickMantoGlb();
+    if (q.manto === MANTO_BIANCO && (bianchi += 1) > 3) q.manto = MANTO_GRIGIO;      // al massimo tre bianchi
+    q.cavallo = { earNumber: c.earNumber, horseName: c.horseName, tier: c.tier, stamina: c.stamina, turns: c.turns, potenza: c.potenza,
+      calma: c.calma, scossoStamina: c.scossoStamina, terzoGiroStamina: c.terzoGiroStamina };
+  });
+}
+function denariStanza(contrada, quanti) { const T = state.stanza.tesoro; T[contrada] = Math.max(0, Math.round((T[contrada] || 0) + quanti)); }
+function fantinoPreso(P, contrada) { return P.lista.find((j) => P.presi[j.nick] === contrada) || null; }
+function ingaggia(P, contrada, j) {
+  const prima = fantinoPreso(P, contrada);
+  if (prima) { delete P.presi[prima.nick]; denariStanza(contrada, prima.ingaggio || 0); }     // cambiarlo ridà i denari
+  P.presi[j.nick] = contrada; denariStanza(contrada, -(j.ingaggio || 0));
+}
+function ingaggiaComputer(P, q) {
+  if (fantinoPreso(P, q.contrada)) return;
+  const liberi = P.lista.filter((j) => !P.presi[j.nick]).sort((a, b) => jockeyStrength(b) - jockeyStrength(a));
+  const arriva = liberi.filter((j) => (j.ingaggio || 0) <= state.stanza.tesoro[q.contrada]);
+  const fra = arriva.length ? arriva : liberi.slice().sort((a, b) => (a.ingaggio || 0) - (b.ingaggio || 0)).slice(0, 1);
+  ingaggia(P, q.contrada, fra[Math.min(fra.length - 1, Math.floor(Math.random() * Math.random() * 3))]);
+}
+// Tempo scaduto: chi non ha scelto prende il più economico rimasto.
+function chiudiIngaggi(P) {
+  const S = state.stanza;
+  S.sorte.filter((q) => q.guida && !fantinoPreso(P, q.contrada)).forEach((q) => {
+    const liberi = P.lista.filter((j) => !P.presi[j.nick]).sort((a, b) => (a.ingaggio || 0) - (b.ingaggio || 0));
+    ingaggia(P, q.contrada, liberi.find((j) => !(P.no[q.contrada] || {})[j.nick]) || liberi[0]);
+  });
+  S.sorte.filter((q) => !q.guida).forEach((q) => ingaggiaComputer(P, q));
+  S.sorte.forEach((q) => { q.fantino = fantinoPreso(P, q.contrada); });
+}
+// Il partito del favorito e le proposte delle Contrade del computer, come in campagna.
+function preparaAccordiStanza() {
+  const S = state.stanza, E = S.eco;
+  cavalliStanza();
+  const computer = state.horses.filter((h) => !diGiocatore(h));
+  if (computer.length >= 4) {
+    const capo = topFavouritesRunning(state.horses.filter(diGiocatore).map((h) => h.id), 1)[0];
+    const quanti = Math.min(computer.length - 2, 3 + Math.floor(Math.random() * 3)), membri = [];
+    shuffleInPlace(computer.filter((h) => h.id !== capo && rivalIntensity(capo, h.id) === 0)).slice(0, quanti).forEach((h) => {
+      if (Math.random() < 0.68) E.accordi.push({ helper: h.id, beneficiary: capo, amount: accordoCost(h.jockey), fazione: true });
+      else { E.corrupted[h.id] = capo; E.corruptOrders[h.id] = ["perdi"]; }
+      membri.push(h.id);
+    });
+    E.fazione = { capo, membri };
+  }
+  S.sorte.forEach((q, i) => {
+    if (!q.guida) return;
+    const finta = { contrada: { id: q.contrada }, rival: rivaleStanza(q.contrada) };
+    E.arrivo[q.contrada] = campaignBuildIncomingAccordi(finta, state.horses[i]).slice(0, 4).map((p, k) => ({ ...p, id: `c${k}` }));
+  });
+}
+function respingiProposta(p) {              // rifiutata o rimasta senza risposta: tornano i denari
+  denariStanza(p.da, p.importo);
+  segnaNo(state.stanza.eco.no, p.da, p.a);
+}
+function segnaNo(dove, chi, cosa) { (dove[chi] = dove[chi] || {})[cosa] = true; }
+function casinoInStanza() { const E = state.stanza.eco; return casinoPresi(E) + E.attese.filter((p) => p.obiettivi.includes("casino")).length; }
+// Le finalità che si possono chiedere davvero (le stesse regole della schermata).
+function finalitaBuone(tutte, chieste, contrada, bersaglio) {
+  const S = state.stanza, E = S.eco, riv = rivaleStanza(contrada), corre = !!(riv && S.sorte.some((q) => q.contrada === riv.id));
+  const mie = tutte === ACCORDO_OBIETTIVI ? E.accordi.concat(E.attese.map((p) => ({ beneficiary: p.da, obiettivi: p.obiettivi }))).filter((a) => a.beneficiary === contrada).map((a) => a.obiettivi || [])
+    : Object.keys(E.corruptOrders).filter((h) => E.corrupted[h] === contrada).map((h) => E.corruptOrders[h]);
+  const ho = (id) => mie.some((o) => o.includes(id));
+  return tutte.filter((o) => Array.isArray(chieste) && chieste.includes(o.id)
+    && (!o.rivalOnly || (corre && riv.id !== bersaglio))
+    && !((o.id === "interno" || (o.id === "passa" && tutte === ACCORDO_OBIETTIVI)) && ho(o.id))
+    && !(o.id === "casino" && casinoInStanza() >= CASINO_MAX_PALIO)).map((o) => o.id);
+}
+function notaFase(id, quale) {
+  if (id === state.stanza.io) toastMsg(NOTE_STANZA[quale]); else state.stanza.rete.manda(id, { k: "nota", q: quale });
+}
+// Gli ordini di chi sceglie (dagli amici, e da questo schermo).
+function ordineFase(id, m) {
+  const S = state.stanza, P = S.prep, q = S.sorte && postoStanza(id);
+  if (!P || !q || m.n !== P.n) return;      // la fase è già passata
+  const io = q.contrada, E = S.eco;
+  if (m.k === "pronto") P.pronti.add(id);
+  else if (m.k === "voto" && P.fase === "voto") {
+    P.pronti.delete(id);
+    P.voti[id] = P.pool.map((h) => h.name).filter((n) => Array.isArray(m.nomi) && m.nomi.includes(n)).slice(0, HORSE_VOTE_MAX);
+  } else if (m.k === "fantino" && P.fase === "fantino") {
+    const j = P.lista.find((x) => x.nick === m.nick), mio = fantinoPreso(P, io);
+    if (!j || j === mio) return;
+    P.pronti.delete(id);
+    if (P.presi[j.nick]) notaFase(id, "preso");
+    else if ((j.ingaggio || 0) > S.tesoro[io] + (mio ? mio.ingaggio || 0 : 0)) notaFase(id, "denari");
+    else {
+      const no = P.no[io] = P.no[io] || {};
+      if (no[j.nick] === undefined) no[j.nick] = Math.random() < probRifiutoFantino(j, q.cavallo.tier);     // deciso una volta sola
+      if (!no[j.nick]) ingaggia(P, io, j);
+    }
+  } else if (m.k === "proposta" && P.fase === "accordi") {
+    const lui = S.sorte.find((x) => x.contrada === m.a), h = state.horses.find((x) => x.id === m.a), riv = rivaleStanza(io);
+    if (!lui || !h || lui === q || (riv && riv.id === m.a) || (E.no[io] || {})[m.a]) return;
+    if (E.accordi.some((a) => a.helper === m.a && a.beneficiary === io) || E.attese.some((p) => p.da === io && p.a === m.a)) return;
+    P.pronti.delete(id);
+    const sel = finalitaBuone(ACCORDO_OBIETTIVI, m.obiettivi, io, m.a), costo = accordoCostSel(lui.fantino, sel);
+    if (!sel.length) { if (Array.isArray(m.obiettivi) && m.obiettivi.includes("casino")) notaFase(id, "casino"); }
+    else if (costo > S.tesoro[io]) notaFase(id, "denari");
+    else if (lui.guida) {                   // un amico: i denari si mettono da parte e risponde lui
+      if (!connessi().includes(lui) || !puoAccettare(m.a, io)) segnaNo(E.no, io, m.a);
+      else {
+        denariStanza(io, -costo);
+        E.attese.push({ id: `a${E.conta += 1}`, da: io, a: m.a, obiettivi: sel, importo: costo });
+        P.pronti.delete(lui.guida);
+      }
+    } else if (E.accordi.some((a) => a.helper === m.a && guidaDi(a.beneficiary))) notaFase(id, "impegnata");
+    else if (Math.random() < probAccordo({ rival: riv, fazione: E.fazione }, h, sel)) {
+      denariStanza(io, -costo);
+      E.accordi.push({ helper: m.a, beneficiary: io, amount: costo, prepaid: true, obiettivi: sel });
+    } else segnaNo(E.no, io, m.a);
+  } else if (m.k === "risposta" && (P.fase === "accordi" || P.fase === "proposte")) {
+    const p = E.attese.find((x) => x.id === m.i && x.a === io), c = (E.arrivo[io] || []).find((x) => x.id === m.i && !x.decided);
+    if (!p && !c) return;
+    if (m.si && !puoAccettare(io, p ? p.da : c.from)) return;
+    if (p) {
+      E.attese.splice(E.attese.indexOf(p), 1);
+      E.fatte.push({ ...p, decided: m.si ? "yes" : "no" });
+      if (m.si) E.accordi.push({ helper: io, beneficiary: p.da, amount: p.importo, prepaid: true, obiettivi: p.obiettivi });
+      else respingiProposta(p);
+    } else {
+      c.decided = m.si ? "yes" : "no";
+      if (m.si) E.accordi.push(c.type === "aiuto" ? { helper: io, beneficiary: c.from, amount: c.importo, obiettivi: c.obiettivi }
+        : { helper: io, para: c.target, sponsor: c.from, amount: c.importo });
+    }
+    // Quelle che adesso non può più accettare tornano subito a chi le ha mandate.
+    E.attese.filter((x) => x.a === io && !puoAccettare(io, x.da)).forEach((x) => {
+      E.attese.splice(E.attese.indexOf(x), 1); E.fatte.push({ ...x, decided: "no" }); respingiProposta(x);
+    });
+  } else if (m.k === "corrompi" && P.fase === "corruzione") {
+    const lui = S.sorte.find((x) => x.contrada === m.a);
+    if (!lui || lui.guida || (E.noFantini[io] || {})[m.a]) return;
+    P.pronti.delete(id);
+    const sel = finalitaBuone(CORRUZIONE_OBIETTIVI, m.obiettivi, io, m.a), costo = corruptionCostSel(lui.fantino, sel);
+    if (E.corrupted[m.a]) { if (E.corrupted[m.a] !== io) notaFase(id, "preso"); }
+    else if (!sel.length) { if (Array.isArray(m.obiettivi) && m.obiettivi.includes("casino")) notaFase(id, "casino"); }
+    else if (costo > S.tesoro[io]) notaFase(id, "denari");
+    else if (Math.random() < CORRUZIONE_RIFIUTO) segnaNo(E.noFantini, io, m.a);
+    else { denariStanza(io, -costo); E.corrupted[m.a] = io; E.corruptOrders[m.a] = sel; }
+  } else return;
+  aggiornaFasi();
+}
+function puoAccettare(contrada, da) {       // al massimo tre accordi, e mai la rivale di una già accettata
+  const presi = state.stanza.eco.accordi.filter((a) => a.helper === contrada).map((a) => a.beneficiary || a.sponsor);
+  return presi.length < 3 && !presi.some((x) => rivalIntensity(da, x) > 0);
+}
+// Quello che ognuno può vedere: le sue scelte, e degli altri solo il necessario.
+function vistaFase(id, intera) {
+  const S = state.stanza, P = S.prep, q = postoStanza(id);
+  if (!P || !q) return null;
+  const io = q.contrada, E = S.eco, chiavi = (o) => Object.keys(o || {}).filter((k) => o[k]);
+  const v = {};
+  if (P.fase === "voto") {
+    const voti = P.capitani.slice(0, P.svelati).concat(Object.values(P.voti));
+    v.tot = P.pool.map((h) => voti.filter((l) => l.includes(h.name)).length);
+    v.miei = P.voti[id] || [];
+  } else if (P.fase === "fantino") { v.presi = { ...P.presi }; v.no = chiavi(P.no[io]); }
+  else if (P.fase === "accordi" || P.fase === "proposte") {
+    v.accordi = E.accordi.filter((a) => a.beneficiary === io || a.helper === io).map((a) => ({ ...a }));
+    v.attese = E.attese.filter((p) => p.da === io).map((p) => p.a);
+    v.chieste = E.attese.filter((p) => p.da === io).flatMap((p) => p.obiettivi);
+    v.impegnate = E.accordi.filter((a) => a.beneficiary !== io && guidaDi(a.beneficiary) && !guidaDi(a.helper)).map((a) => a.helper);
+    v.no = chiavi(E.no[io]);
+    v.arrivo = [
+      ...E.fatte.concat(E.attese).filter((p) => p.a === io).map((p) => ({ id: p.id, type: "aiuto", from: p.da, obiettivi: p.obiettivi, importo: p.importo, decided: p.decided })),
+      ...(E.arrivo[io] || []).map((p) => ({ ...p }))];
+    v.fazione = E.fazione; v.casino = casinoInStanza();
+  } else if (P.fase === "corruzione") {
+    v.mie = {}; Object.keys(E.corrupted).forEach((h) => { if (E.corrupted[h] === io) v.mie[h] = E.corruptOrders[h] || []; });
+    v.altre = Object.keys(E.corrupted).filter((h) => E.corrupted[h] !== io);
+    v.no = chiavi(E.noFantini[io]); v.casino = casinoInStanza();
+  }
+  const su = connessi();
+  const m = { k: "pv", n: P.n, pronti: su.filter((x) => P.pronti.has(x.guida)).length, su: su.length, ioPronto: P.pronti.has(id), tesoro: S.tesoro[io], vivo: v };
+  if (!intera) return m;
+  return { ...m, k: "prep", fase: P.fase, secondi: Math.max(0.5, (P.scade - performance.now()) / 1000), sorte: S.sorte, estr: S.estr, ...P.fisso };
+}
+
+// ── a ogni schermo: mostrare la fase e mandare le scelte ─────────────────────
+const pulito = (t) => String(t == null ? "" : t).replace(/[<>&"`]/g, "").slice(0, 60);       // finisce dentro l'HTML delle schermate
+const numero = (x, min, max, se) => (Number.isFinite(Number(x)) && x !== null ? clamp(Number(x), min, max) : se);
+function pulisciFantino(j) {
+  if (!j || typeof j !== "object") return null;
+  return { ...j, nick: pulito(j.nick), nome: pulito(j.nome), ingaggio: numero(j.ingaggio, 0, 99999, 0),
+    mossa: numero(j.mossa, 1, 5, 3), difesa: numero(j.difesa, 1, 5, 3), terzo: numero(j.terzo, 1, 5, 3), curva: numero(j.curva, 1, 5, 3), fedelta: numero(j.fedelta, 1, 5, 3) };
+}
+function pulisciSorte(l) {
+  return (Array.isArray(l) ? l : []).filter((q) => q && CONTRADE.some((c) => c.id === q.contrada)).slice(0, 10).map((q) => ({ ...q,
+    guida: q.guida ? String(q.guida) : null, nome: String(q.nome || "").slice(0, 16), fantino: pulisciFantino(q.fantino) || undefined,
+    cavallo: q.cavallo ? { ...q.cavallo, horseName: pulito(q.cavallo.horseName), tier: TRATTA_TIERS[q.cavallo.tier] ? q.cavallo.tier : "bono" } : undefined }));
+}
+function riceviFase(m) {
+  const S = state.stanza;
+  if (!m) return;
+  const nuova = m.k === "prep" && !(S.fase && S.fase.n === m.n);      // tornato un attimo dopo: la schermata è ancora quella
+  if (nuova) {
+    if (S.ruolo === "ospite") S.sorte = pulisciSorte(m.sorte);
+    if (!STANZA_FASI[m.fase] || S.sorte.length !== 10 || !postoStanza(S.io)) return;
+    const prima = state.mode;
+    chiudiFase();
+    S.fase = { fase: m.fase, n: m.n, scade: performance.now() + clamp(Number(m.secondi) || 0, 0, 120) * 1000, estr: m.estr,
+      lista: Array.isArray(m.lista) ? (S.ruolo === "ospite" ? m.lista.map(pulisciFantino).filter(Boolean) : m.lista) : null,
+      pool: Array.isArray(m.pool) ? m.pool.map((h) => ({ name: pulito(h && h.name), tier: h && TRATTA_TIERS[h.tier] ? h.tier : "bono" })) : null,
+      ordine: Array.isArray(m.ordine) ? m.ordine : [] };
+    S.fase.prima = prima;
+  } else if (!S.fase || S.fase.n !== m.n) return;
+  const F = S.fase;
+  F.pronti = m.pronti | 0; F.su = m.su | 0; F.ioPronto = !!m.ioPronto; F.tesoro = Math.max(0, Number(m.tesoro) || 0); F.vivo = m.vivo || {};
+  vestiCampagna(F, nuova);
+  if (nuova) apriFase(F);
+  aggiornaVistaFase(F);
+}
+// Le schermate leggono state.campaign: qui è solo la vista di chi gioca a questo schermo.
+function vestiCampagna(F, nuova) {
+  const S = state.stanza, io = postoStanza(S.io).contrada;
+  if (nuova && S.sorte[0].cavallo && F.fase !== "tratta") cavalliStanza();
+  if (nuova || !state.campaign) {
+    state.selectedContrada = CONTRADE.find((c) => c.id === io);
+    state.campaign = { active: true, quick: true, contrada: state.selectedContrada, rival: rivaleStanza(io), accordi: [], corrupted: {}, corruptOrders: {},
+      incomingAccordi: [], fazione: { capo: null, membri: [] }, currentDraw: [], currentMode: "play", wins: 0, purghe: 0, log: [], palioIndex: 0, recorded: false };
+  }
+  const cmp = state.campaign, v = F.vivo;
+  cmp.budgets = S.ruolo === "padrone" ? S.tesoro : { [io]: F.tesoro };
+  cmp.budget = cmp.budgets[io];
+  if (F.fase === "accordi" || F.fase === "proposte") {
+    const nome = (id) => (CONTRADE.find((c) => c.id === id) || {}).name || "";
+    const elenco = (l) => Object.fromEntries((Array.isArray(l) ? l : []).map((id) => [id, true]));
+    cmp.accordi = Array.isArray(v.accordi) ? v.accordi : [];
+    cmp.chieste = Array.isArray(v.chieste) ? v.chieste : [];
+    cmp.attese = elenco(v.attese); cmp.impegnate = elenco(v.impegnate);
+    cmp.incomingAccordi = (Array.isArray(v.arrivo) ? v.arrivo : []).filter((p) => p && nome(p.from) && (p.type !== "para" || nome(p.target)))
+      .map((p) => ({ ...p, importo: numero(p.importo, 0, 99999, 0), fromName: nome(p.from), targetName: nome(p.target) }));
+    cmp.fazione = v.fazione || { capo: null, membri: [] };
+    cmp.soloRisposte = F.fase === "proposte";
+    state.horses.forEach((h) => { h._accRefused = !!(v.no && v.no.includes(h.id)); });
+  } else if (F.fase === "corruzione") {
+    cmp.corrupted = {}; cmp.corruptOrders = v.mie || {};
+    (v.altre || []).forEach((id) => { cmp.corrupted[id] = "altra"; });
+    Object.keys(v.mie || {}).forEach((id) => { cmp.corrupted[id] = io; });
+    state.horses.forEach((h) => { h._corRefused = !!(v.no && v.no.includes(h.id)); });
+  }
+  if (v.casino != null) cmp.casinoStanza = v.casino;
+}
+function cavalliStanza() {                  // i dieci della sorte in scena, vestiti con quello che si sa finora
+  const S = state.stanza;
+  if (state.horses.length !== S.sorte.length || state.horses.some((h, i) => h.id !== S.sorte[i].contrada)) createEntrants();
+  vestiSorte();
+}
+function accoppiateStanza() {
+  const S = state.stanza;
+  vestiSorte();
+  const ordine = S.sorte.map((q, i) => i).sort((a, b) => S.fase.ordine.indexOf(a) - S.fase.ordine.indexOf(b));
+  return ordine.map((i) => ({ entrant: state.horses[i], ...S.sorte[i].cavallo }));
+}
+function apriFase(F) {
+  const S = state.stanza;
+  S.sala = null; chiudiSchermateStanza();
+  if (F.fase === "estrazione" || (F.fase === "voto" && F.prima !== "estrazione")) {
+    const c = (l) => (Array.isArray(l) ? l : []).map((id) => CONTRADE.find((x) => x.id === id)).filter(Boolean), E = F.estr || {};
+    const diritto = c(E.diritto), drawn = c(E.drawn);
+    beginEstrazione(null, { tipo: PALIO_TYPES[E.tipo] || PALIO_TYPES.luglio, diritto, drawn, participants: [...diritto, ...drawn], nonRunners: c(E.fuori) });
+    if (F.fase === "voto") { S.fase = null; estrazioneSkip(); S.fase = F; }      // rientrato a estrazione finita
+  }
+  if (F.fase === "voto") {
+    chiudiEstrazione();
+    state.campaign.horseVote = { pool: F.pool, votes: new Set(F.vivo.miei || []), tot: {}, contati: new Set() };
+    showScreen(null); setHudVisible(false);
+    buildSceltaCavalliUI();
+  } else if (F.fase === "tratta") beginTratta();
+  else if (F.fase !== "estrazione") {
+    showScreen(null); setHudVisible(false);
+    state.mode = "scelta";
+    if (F.fase === "fantino") beginSceltaFantino();
+    else if (F.fase === "accoppiate") mostraAccoppiate(F);
+    else if (F.fase === "corruzione") campaignCorruptionScreen();
+    else campaignAccordiScreen(false);
+  }
+  F.firma = "";
+}
+function aggiornaVistaFase(F) {
+  const v = F.vivo, scelta = STANZA_SCELTE.includes(F.fase);
+  mostraTempo(F.fase === "accoppiate" ? null : { scade: scelta ? F.scade : 0, durata: STANZA_FASI[F.fase], pronti: F.pronti, su: F.fase === "proposte" ? 0 : F.su });
+  if (F.fase === "voto") {
+    const hv = state.campaign.horseVote;
+    if (!hv) return;
+    hv.tot = {}; F.pool.forEach((h, i) => { hv.tot[h.name] = (v.tot && v.tot[i]) | 0; });
+    hv.contati = new Set(v.miei || []);
+    refreshHorseVoteUI(true);
+  } else if (F.fase === "fantino") aggiornaFantiniStanza(F);
+  else if (F.fase === "accoppiate") { if (F.schermo) F.schermo.pronto(F.ioPronto ? ASPETTO_ALTRI : ""); }
+  else if (F.fase === "accordi" || F.fase === "proposte" || F.fase === "corruzione") {
+    const firma = JSON.stringify([v, F.ioPronto, F.tesoro]);
+    if (firma === F.firma) return;          // non è cambiato niente di mio: la schermata resta com'è
+    const prima = F.firma; F.firma = firma;
+    if (prima) ridisegnaAccordi();
+  }
+}
+// La schermata si rifà da capo: chi stava scorrendo deve restare dov'era.
+function ridisegnaAccordi() {
+  const zone = () => [...document.querySelectorAll("#campaignOverlay .cmp-panel, #campaignOverlay .cmp-cols > div > div:last-child, #campaignOverlay .acc-fantini")];
+  const prima = zone().map((e) => e.scrollTop);
+  if (state.campaign && state.campaign.ridisegna) state.campaign.ridisegna();
+  zone().forEach((e, i) => { e.scrollTop = prima[i] || 0; });
+}
+function tastoFinitoStanza(b, fermo) {
+  const attesa = fermo || ioProntoStanza();
+  b.textContent = attesa ? ASPETTO_ALTRI : "Ho finito →";
+  b.disabled = !!attesa; b.style.opacity = attesa ? ".55" : "";
+  b.addEventListener("click", prontoStanza);
+}
+function mandaFase(o) {
+  const S = state.stanza, F = S && S.fase;
+  if (!F) return;
+  if (o.k !== "pronto" && o.k !== "risposta") F.ioPronto = false;       // ha cambiato idea: non è più pronto
+  const m = { ...o, n: F.n };
+  if (S.ruolo === "padrone") ordineFase(S.io, m); else S.rete.manda(m);
+}
+function prontoStanza() {
+  const S = state.stanza, F = S && S.fase;
+  if (!F || F.ioPronto) return;
+  F.ioPronto = true;
+  mandaFase({ k: "pronto" });
+  if (S.fase === F) aggiornaVistaFase(F);
+}
+function chiamaFantinoStanza(j, card) {
+  const e = (c) => card.classList.contains(c);
+  if (e("mine") || e("taken")) return;
+  if (e("nofunds")) { toastMsg("Non hai abbastanza denari per questo fantino."); return; }
+  if (e("rifiutato")) { toastMsg("Questo fantino ti ha già detto di no."); return; }
+  mandaFase({ k: "fantino", nick: j.nick });
+}
+function aggiornaFantiniStanza(F) {
+  const SC = state.scelta, io = getPlayer();
+  if (!SC || !io) return;
+  const presi = F.vivo.presi || {}, no = F.vivo.no || [];
+  SC.taken = presi; SC.assigned = {};
+  F.lista.forEach((j) => { if (presi[j.nick]) SC.assigned[presi[j.nick]] = j; });
+  document.querySelectorAll("#sfGrid .sf-card").forEach((card) => {
+    const chi = presi[card.dataset.nick], mio = chi === io.id;
+    card.classList.toggle("mine", mio); card.classList.toggle("taken", !!chi && !mio);
+    const tag = card.querySelector(".sf-taken"), c = chi && CONTRADE.find((x) => x.id === chi);
+    if (tag) tag.textContent = mio ? "LA TUA SCELTA" : c ? c.name + (nomeAmico(chi) ? ` · ${nomeAmico(chi)}` : "") : "";
+    if (no.includes(card.dataset.nick) && !card.classList.contains("rifiutato")) segnaFantinoRifiuto(card);
+  });
+  refreshSfBudget();
+  const b = document.getElementById("sfConfirmBtn");
+  if (b) { b.style.display = SC.assigned[io.id] ? "" : "none"; b.disabled = F.ioPronto; b.style.opacity = F.ioPronto ? ".55" : ""; b.textContent = F.ioPronto ? ASPETTO_ALTRI : "Conferma il fantino →"; }
+  if (SC.countdown) return;
+  const conto = document.getElementById("sfCountdown");
+  const batti = () => { if (conto) conto.textContent = Math.max(0, Math.ceil((F.scade - performance.now()) / 1000)) + "s"; };
+  batti(); SC.countdown = setInterval(batti, 250);
+}
+function mostraAccoppiate(F) {
+  const S = state.stanza;
+  F.schermo = mostraSorteggio({ secondi: (F.scade - performance.now()) / 1000, onAvanti: prontoStanza, righe: S.sorte.map((q) => {
     const c = CONTRADE.find((x) => x.id === q.contrada);
     return { contrada: { name: c.name, colors: c.colors, bandiera: BANDIERE[c.id] }, giocatore: q.guida ? q.nome : null, io: !!q.guida && q.guida === S.io,
       cavallo: q.cavallo.horseName, fascia: q.cavallo.tier, fantino: nickUp(q.fantino.nick) };
   }) });
 }
+// Via tutto quello che la fase aveva aperto (anche a metà: il tempo può scadere mentre si guarda).
+function chiudiFase() {
+  const S = state.stanza;
+  if (S) S.fase = null;
+  if (state.scelta) { clearInterval(state.scelta.countdown); (state.scelta.aiTimers || []).forEach(clearTimeout); state.scelta = null; }
+  ["finalitaScreen", "hvOverlay", "sfOverlay"].forEach((id) => { const e = document.getElementById(id); if (e) e.remove(); });
+  closeCampaignOverlay();
+  chiudiTratta();
+  const estr = document.getElementById("estrHud"); if (estr) estr.remove();
+  if (state.estrazioneCrowd) state.estrazioneCrowd.visible = false;
+  mostraTempo(null);
+}
+
+// ── gli accordi in corsa e all'arrivo (solo chi ha aperto la stanza) ─────────
+// Le stesse regole della campagna (vedi startMossa), con in più che chi paga può
+// essere un amico qualunque e non solo chi sta a questo schermo. Agli amici che
+// hanno dato la parola non si tocca niente: il cavallo lo guidano loro.
+function accordiInCorsaStanza() {
+  const E = state.stanza.eco;
+  if (!E) return;
+  const byId = {}; state.horses.forEach((h) => { byId[h.id] = h; });
+  const umano = (id) => !!(byId[id] && diGiocatore(byId[id]));
+  const contaVendette = {}; let vendette = 0;       // due per chi paga, quattro in tutto
+  const vendetta = (h, contro, chi) => {
+    if (!contro || !byId[contro] || contro === h.id || h.isRincorsa || h.vendettaPending || h.vendettaState === "fatto") return;
+    if (vendette >= 4 || (contaVendette[chi] || 0) >= 2) return;
+    contaVendette[chi] = (contaVendette[chi] || 0) + 1; vendette += 1;
+    h.vendettaPending = true; h.vendettaTargetId = contro;
+  };
+  const casino = (h, O) => { if (O && O.includes("casino") && state.horses.filter((o) => o.objCasino).length < CASINO_MAX_PALIO) h.objCasino = true; };
+  const amico = (h, id) => { h.amici = (h.amici || []).concat(id); };
+  const prima = (a) => (umano(a.beneficiary) ? 0 : 1);               // i patti degli amici vengono prima di quelli fra computer
+  E.accordi.slice().sort((a, b) => prima(a) - prima(b)).forEach((a) => {
+    const h = byId[a.helper];
+    if (!h || diGiocatore(h) || Math.random() >= 0.68) return;      // la parola si mantiene 68 volte su 100
+    casino(h, a.obiettivi);
+    if (!umano(a.beneficiary)) {                    // fra Contrade del computer
+      const contro = a.para || (a.beneficiary ? topRunningRivalId(a.beneficiary) : null);
+      if (h.amici) return;                          // prima viene l'amico che l'ha pagata
+      h.allyBeneficiaryId = a.beneficiary || null; h.allyTargetId = contro; h.allyHelp = !!(a.beneficiary || contro);
+      vendetta(h, contro, a.beneficiary || a.sponsor);
+      return;
+    }
+    const chi = a.beneficiary, riv = topRunningRivalId(chi), O = a.obiettivi || [], vuole = (id) => O.includes(id);
+    amico(h, chi);
+    h.objCanapi = vuole("canapi") || vuole("spingi"); h.objSpingi = vuole("spingi");
+    h.objPassa = vuole("passa") || vuole("interno") || vuole("paraInterno"); h.objMossa = vuole("mossa");
+    if (["canapi", "spingi", "passa", "mossa", "interno"].some(vuole)) { h.allyBeneficiaryId = chi; h.allyHelp = true; }
+    else h.allyBeneficiaryId = null;
+    if (riv && ["para", "nerbaRiv", "paraInterno", "curvaAddosso", "paraRallenta", "paraCanapi"].some(vuole)) {
+      h.allyTargetId = riv; h.allyHelp = true;
+      if (["para", "paraInterno", "curvaAddosso", "paraRallenta", "paraCanapi"].some(vuole)) h.paraInRace = riv;
+      vendetta(h, riv, chi);
+      if (vuole("curvaAddosso")) h.curvaRam = riv;
+      if (vuole("paraRallenta")) h.paraRallenta = riv;
+    }
+  });
+  Object.keys(E.corrupted).forEach((id) => {
+    const h = byId[id], chi = E.corrupted[id], O = E.corruptOrders[id] || [];
+    if (!h || diGiocatore(h) || Math.random() >= 0.60) return;      // il fantino comprato mantiene 60 volte su 100
+    const riv = topRunningRivalId(chi);
+    if (!umano(chi)) {
+      if (h.amici) return;
+      if (O.includes("perdi")) h.corruptPerdi = true;
+      else if (riv && riv !== id) { h.allyTargetId = riv; h.allyHelp = true; vendetta(h, riv, chi); }
+      return;
+    }
+    casino(h, O); amico(h, chi);
+    if (id === riv) { h.corruptDelay = 1.8; return; }               // la rivale comprata parte tardi
+    if (O.includes("resta")) h.corruptDelay = Math.max(h.corruptDelay || 0, 1.2);
+    if (O.includes("perdi")) h.corruptPerdi = true;
+    if (O.includes("interno")) { h.objPassa = true; h.allyBeneficiaryId = chi; h.allyHelp = true; }
+    if (O.includes("noMossa") && riv) h.noMossaTarget = riv;
+    if ((O.includes("nerba") || O.includes("buttati")) && riv) { h.allyTargetId = riv; h.allyHelp = true; h.paraInRace = riv; vendetta(h, riv, chi); }
+  });
+}
+// All'arrivo si paga come in campagna: chi aiuta incassa solo se chi l'ha pagata ha vinto.
+function regolaAccordiStanza() {
+  const S = state.stanza, E = S.eco, primo = state.rankings && state.rankings[0];
+  if (!E || E.regolati || !primo) return;
+  E.regolati = true;
+  E.accordi.forEach((a) => {
+    const riuscito = a.beneficiary ? primo.id === a.beneficiary : primo.id !== a.para, paga = a.beneficiary || a.sponsor;
+    if (a.prepaid) { denariStanza(riuscito ? a.helper : paga, a.amount); return; }
+    if (!riuscito) return;
+    const quanti = Math.min(a.amount, S.tesoro[paga] || 0);
+    denariStanza(paga, -quanti); denariStanza(a.helper, quanti);
+  });
+}
 // La scena, uguale per tutti: le dieci della sorte, niente campagna, niente asta.
 function montaScenaStanza() {
+  chiudiFase();
   chiudiSchermateStanza();
   state.stanza.sala = null;
   resetCampaign();
@@ -18029,13 +18659,13 @@ function montaScenaStanza() {
 }
 function viaStanza() {
   const S = state.stanza;
-  S.timerVia = null;
+  spegniFase(S.prep); S.prep = null;
   montaScenaStanza();
   S.inPista = true;
   S.coda = []; S.dopo = []; S.simula = false; S.per = null;
   S.seq = S.seq || 0; S.taglio = (S.taglio || 0) + 1; S.ultimaFoto = 0; S.visti = null;
   startMossa(true);
-  S.rete.mandaTutti({ k: "via", sorte: S.sorte });
+  S.rete.collegati().forEach(({ id }) => { if (postoStanza(id)) S.rete.manda(id, { k: "via", sorte: S.sorte }); });      // chi aspetta la rivincita resta in sala
   battitoNascosto(S);
   cercaAmici();
 }
@@ -18057,6 +18687,7 @@ function messaggioDaOspite(id, m) {
   const S = state.stanza;
   if (!m || typeof m !== "object") return;
   if (m.k === "scelgo") { scegliContrada(id, m.contrada); return; }
+  if (STANZA_ORDINI.includes(m.k)) { ordineFase(id, m); return; }
   if (m.k === "c") { prendiComandi(id, m.m | 0, m.n & 65535); return; }
   const h = cavalloStanza(id);
   if (!h || h.staccato || h.autopilot || (state.mode !== "mossa" && state.mode !== "race")) return;
@@ -18194,12 +18825,16 @@ function messaggioDalPadrone(m) {
     S.giocatori = Array.isArray(m.giocatori) ? m.giocatori : [];
     if (m.codice) S.codice = m.codice;
     S.messaggio = m.inCorsa ? "C'è un palio in corso: entri alla rivincita." : "";
-    if (S.inPista || S.sorte) tornaInSala();
+    if (S.inPista || S.sorte) { if (!m.inCorsa || m.fuori) tornaInSala(); }      // a palio in corso è solo entrato qualcun altro
     else if (!S.sala) mostraSala(); else aggiornaSala();
     return;
   }
-  if (m.k === "sorteggio") { S.sorte = m.sorte; mostraAccoppiate(m.secondi); return; }
-  if (m.k === "via") { S.sorte = m.sorte; entraInPista(m); }
+  if (m.k === "prep" || m.k === "pv") { riceviFase(m); return; }
+  if (m.k === "nota") { if (Object.prototype.hasOwnProperty.call(NOTE_STANZA, m.q)) toastMsg(NOTE_STANZA[m.q]); return; }
+  if (m.k === "via") {
+    const sorte = pulisciSorte(m.sorte);
+    if (sorte.length === 10 && sorte.some((q) => q.guida === S.io)) { S.sorte = sorte; entraInPista(m); }
+  }
 }
 function entraInPista(m) {
   const S = state.stanza;
@@ -18423,6 +19058,7 @@ function arrivoStanza() {
   const S = state.stanza;
   tastiRisultati(false);
   if (S.ruolo === "padrone") {
+    regolaAccordiStanza();
     S.vittoria = [state.rankings.map((h) => state.horses.indexOf(h)), state.rankings.map((h) => h.finishTime ?? null)];
     accodaStanza(null, ["V", ...S.vittoria]);
   }
@@ -18437,7 +19073,8 @@ function barraArrivo() {
 function tornaInSala() {
   const S = state.stanza;
   if (state.mode === "replayWin") endWinnerReplay();
-  clearTimeout(S.timerVia); S.timerVia = null;
+  spegniFase(S.prep); S.prep = null; S.eco = null;
+  if (S.fase) chiudiFase();
   S.inPista = false; S.sorte = null; S.vittoria = null; S.coda = []; S.eventi = [];
   chiudiSchermateStanza(); S.sala = null;
   if (S.ruolo === "padrone") S.giocatori = S.giocatori.filter((g) => g.collegato);
@@ -18451,7 +19088,8 @@ function lasciaStanza(schermateSu = false) {
   if (!S || S.resta) return;
   state.stanza = null;
   if (state.mode === "replayWin") endWinnerReplay();
-  clearTimeout(S.timerVia);
+  spegniFase(S.prep);
+  if (S.fase) chiudiFase();
   try { if (S.rete) S.rete.chiudi(); } catch (e) { /* niente */ }
   if (S.orologio) S.orologio.terminate();
   if (S.sveglio) S.sveglio.release().catch(() => { /* niente */ });
@@ -18462,7 +19100,7 @@ function lasciaStanza(schermateSu = false) {
 // del browser fermerebbe la corsa a tutti).
 function confermaUscitaStanza() {
   const S = state.stanza;
-  if (!S || !S.inPista) return true;
+  if (!S || !(S.inPista || S.fase)) return true;
   const adesso = Date.now();
   if (adesso - (S.chiesto || 0) < 4000) return true;
   S.chiesto = adesso;

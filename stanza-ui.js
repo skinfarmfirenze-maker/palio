@@ -14,7 +14,7 @@ const FASCE = {   // stessi colori della Tratta
   bono: { nome: "Bono", fondo: "rgba(224,184,74,.18)", testo: "#f0cb35" },
   bombolone: { nome: "Bombolone", fondo: "rgba(91,191,106,.20)", testo: "#7fd98c" },
 };
-const POSTI = 4;                 // chi apre la stanza + 3 amici
+const POSTI = 8;                 // chi apre la stanza + 7 amici
 const ATTESA_SCELTA_MS = 2500;   // oltre, la Contrada toccata torna libera
 
 const STILE = `
@@ -76,6 +76,12 @@ const STILE = `
 #stanzaOverlay .stz-codice small{display:block;font-size:13px;color:#d8ccae}
 #stanzaOverlay .stz-nota{margin:10px 0 0;font-size:13px;line-height:1.4;color:#d8ccae;text-wrap:balance}
 #stanzaOverlay .stz-posti{display:grid;gap:8px;margin-top:14px}
+#stanzaOverlay .stz-posti.tanti{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+#stanzaOverlay .stz-posti.tanti .stz-posto{padding:5px 7px;gap:7px;min-height:46px}
+#stanzaOverlay .stz-posti.tanti .stz-posto .stz-band{width:32px}
+#stanzaOverlay .stz-posti.tanti .stz-chi b{font-size:14px}
+#stanzaOverlay .stz-posti.tanti .stz-chi small{font-size:11.5px}
+#stanzaOverlay .stz-posti .stz-posto.libero{grid-column:1/-1;min-height:38px;justify-content:center;text-align:center}
 #stanzaOverlay .stz-posto{display:flex;align-items:center;gap:10px;min-height:54px;padding:6px 10px;border-radius:12px;text-align:left;
   background:rgba(255,246,225,.06);border:1px solid rgba(255,255,255,.12)}
 #stanzaOverlay .stz-posto.io{border-color:#f0cb35;background:rgba(240,203,53,.12)}
@@ -138,17 +144,18 @@ const STILE = `
   #stanzaOverlay .stz-strada p{font-size:14px}
   #stanzaOverlay .stz-piede{margin-top:8px;gap:10px}
   #stanzaOverlay .stz-detto{font-size:13px}
-  #stanzaOverlay .stz-sala{grid-template-columns:200px 1fr;gap:12px}
+  #stanzaOverlay .stz-sala{grid-template-columns:236px 1fr;gap:12px}
   #stanzaOverlay .stz-codice{padding:2px 4px 5px;border-radius:10px}
   #stanzaOverlay .stz-codice b{font-size:42px}
   #stanzaOverlay .stz-codice small{font-size:11px}
   #stanzaOverlay .stz-nota{font-size:11px;line-height:1.3;margin-top:5px}
-  #stanzaOverlay .stz-posti{gap:4px;margin-top:6px}
-  #stanzaOverlay .stz-posto{min-height:38px;padding:2px 7px;gap:8px;border-radius:9px}
-  #stanzaOverlay .stz-posto .stz-band{width:30px;border-radius:5px}
+  #stanzaOverlay .stz-posti,#stanzaOverlay .stz-posti.tanti{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin-top:6px}
+  #stanzaOverlay .stz-posto,#stanzaOverlay .stz-posti.tanti .stz-posto{min-height:36px;padding:2px 6px;gap:6px;border-radius:9px}
+  #stanzaOverlay .stz-posto .stz-band,#stanzaOverlay .stz-posti.tanti .stz-posto .stz-band{width:26px;border-radius:5px}
+  #stanzaOverlay .stz-posti .stz-posto.libero{min-height:26px}
   #stanzaOverlay .stz-chi{line-height:1.15}
-  #stanzaOverlay .stz-chi b{font-size:13px}
-  #stanzaOverlay .stz-chi small{font-size:11px}
+  #stanzaOverlay .stz-chi b,#stanzaOverlay .stz-posti.tanti .stz-chi b{font-size:12.5px}
+  #stanzaOverlay .stz-chi small,#stanzaOverlay .stz-posti.tanti .stz-chi small{font-size:11px}
   #stanzaOverlay .stz-griglia{gap:5px}
   #stanzaOverlay .stz-contrada{padding:4px 1px;gap:2px;border-radius:9px}
   #stanzaOverlay .stz-contrada .stz-band{width:58px;border-radius:6px}
@@ -163,7 +170,7 @@ const STILE = `
   #stanzaOverlay .stz-sotto .stz-fascia{font-size:10.5px;padding:0 5px}
 }
 @media (max-height:620px) and (orientation:landscape) and (max-width:760px){
-  #stanzaOverlay .stz-sala{grid-template-columns:186px 1fr;gap:10px}
+  #stanzaOverlay .stz-sala{grid-template-columns:210px 1fr;gap:10px}
   #stanzaOverlay .stz-griglia{grid-template-columns:repeat(5,minmax(0,1fr))}
   #stanzaOverlay .stz-contrada{padding:3px 1px;gap:1px}
   #stanzaOverlay .stz-contrada .stz-band{width:42px}
@@ -225,6 +232,15 @@ body.stanza-arrivo #screenResults .panel{max-height:100%}
   #stanzaArrivo .stz-detto{flex:1 0 100%}
   #stanzaArrivo .cmp-btn,#stanzaArrivo .stz-secondo{flex:1 1 0;padding:10px 10px}
 }
+
+/* ── Tempo della fase: accanto al tasto Menu, sotto la Targhetta ── */
+#stanzaTempo{position:fixed;z-index:210;pointer-events:none;top:12px;left:calc(var(--margine-sicuro,0px) + 100px);display:flex;align-items:baseline;gap:8px;
+  padding:6px 12px;border-radius:10px;background:rgba(20,14,8,.9);border:1px solid rgba(240,203,53,.55);color:#f3e7cf;font-family:inherit;font-size:13px;line-height:1.25;white-space:nowrap}
+#stanzaTempo b{font-size:19px;line-height:1;font-weight:800;color:#f0cb35;min-width:1.2em;text-align:center;font-variant-numeric:tabular-nums}
+#stanzaTempo b:empty,#stanzaTempo span:empty{display:none}
+#stanzaTempo.poco{border-color:#ff8a6b}
+#stanzaTempo.poco b{color:#ff8a6b}
+#stanzaFilo{position:fixed;z-index:210;pointer-events:none;top:0;left:0;right:0;height:4px;background:#f0cb35;transform-origin:left center;transition:transform .2s linear}
 
 /* ── Targhetta: in alto, non si tocca (i clic passano sotto) ── */
 #stanzaAvviso{position:fixed;z-index:10002;pointer-events:none;top:calc(env(safe-area-inset-top,0px) + 10px);left:50%;transform:translateX(-50%);
@@ -380,7 +396,7 @@ const ERRORI = {
 export function apriSceltaStanza({ nome = "", onApri, onEntra, onIndietro } = {}) {
   const s = apriSchermata("scelta");
   let occupata = false;
-  s.testa.append(el("p", "cmp-kicker", "Da 2 a 4, ognuno da casa sua"), el("div", "cmp-title", "Palio con gli amici"));
+  s.testa.append(el("p", "cmp-kicker", "Da 2 a 8, ognuno da casa sua"), el("div", "cmp-title", "Palio con gli amici"));
 
   const invioNome = () => { if (codice.value) entra(); else campoNome.blur(); };
   const campoNome = campo({ maxlength: "16", enterkeyhint: "done", autocapitalize: "words", placeholder: "Come ti chiami" }, invioNome);
@@ -558,20 +574,19 @@ export function apriSala({ contrade = [], padrone = false, onScegli, onParti, on
   }
   function disegnaPosti() {
     posti.textContent = "";
-    for (let k = 0; k < Math.max(POSTI, giocatori.length); k++) {
-      const g = giocatori[k];
+    posti.classList.toggle("tanti", giocatori.length > 4);
+    giocatori.forEach((g) => {
       const p = el("div", "stz-posto"), chi = el("div", "stz-chi");
-      const c = g && g.contrada ? contrade.find((x) => x.id === g.contrada) : null;
+      const c = g.contrada ? contrade.find((x) => x.id === g.contrada) : null;
       p.append(c ? bandiera(c) : el("span", "stz-band vuota"), chi);
-      if (!g) { p.classList.add("libero"); chi.appendChild(el("small", "", "Posto libero")); }
-      else {
-        p.classList.toggle("io", !!g.io);
-        p.classList.toggle("perso", !collegato(g));
-        chi.append(el("b", "", g.nome + (g.io ? " (tu)" : "")),
-          el("small", "", !collegato(g) ? "Linea persa…" : c ? c.name + (g.padrone ? " · ha aperto" : "") : "Sta scegliendo…"));
-      }
+      p.classList.toggle("io", !!g.io);
+      p.classList.toggle("perso", !collegato(g));
+      chi.append(el("b", "", g.nome + (g.io ? " (tu)" : "")),
+        el("small", "", !collegato(g) ? "Linea persa…" : c ? c.name + (g.padrone ? " · ha aperto" : "") : "Sta scegliendo…"));
       posti.appendChild(p);
-    }
+    });
+    const liberi = POSTI - giocatori.length;
+    if (liberi > 0) posti.appendChild(el("div", "stz-posto libero", liberi === 1 ? "Un posto libero" : `${liberi} posti liberi`));
   }
   disegna();
 
@@ -602,12 +617,12 @@ export function apriSala({ contrade = [], padrone = false, onScegli, onParti, on
   };
 }
 
-// ── 3. IL SORTEGGIO ──────────────────────────────────────────────────────────
-// onAvanti (facoltativa): il tasto Avanti, solo per chi ha aperto la stanza.
+// ── 3. LE ACCOPPIATE ─────────────────────────────────────────────────────────
+// Dopo la Tratta e i fantini. «Avanti» lo tocca ognuno: quando ci sono tutti si prosegue.
 // La schermata resta su finché il gioco non la chiude.
 export function mostraSorteggio({ righe = [], secondi = 10, onAvanti } = {}) {
   const s = apriSchermata("sorteggio");
-  s.testa.append(el("p", "cmp-kicker", "Cavalli e fantini a sorte"), el("div", "cmp-title", "Le accoppiate"));
+  s.testa.append(el("p", "cmp-kicker", "Contrada · Cavallo · Fantino"), el("div", "cmp-title", "Le accoppiate"));
   const lista = el("div", "stz-righe");
   lista.style.setProperty("--meta", String(Math.max(1, Math.ceil(righe.length / 2))));
   let miaRiga = null;
@@ -635,17 +650,18 @@ export function mostraSorteggio({ righe = [], secondi = 10, onAvanti } = {}) {
   // Resta su finché il gioco non la chiude: sotto c'è il menu, e nessuno deve finirci.
   const conto = el("div", "stz-detto stz-conto");
   s.piede.append(conto);
-  if (onAvanti) s.piede.append(tasto("cmp-btn", "Avanti", () => { if (s.aperta) chiama(onAvanti); }));   // solo chi ha aperto la stanza
+  const bAvanti = onAvanti ? tasto("cmp-btn", "Avanti", () => { if (s.aperta) chiama(onAvanti); }) : null;
+  if (bAvanti) s.piede.append(bAvanti);
   // Si guarda l'orologio vero: se la pagina resta indietro, il conto non si allunga.
   const fine = Date.now() + Math.max(1, Number(secondi) || 1) * 1000;
   const batti = () => {
     const n = Math.ceil((fine - Date.now()) / 1000);
-    scrivi(conto, n > 0 ? `Ai canapi fra ${n}…` : "Si parte!");
+    scrivi(conto, n > 0 ? `Accordi fra ${n}…` : "Ora gli accordi");
   };
   batti();
   s.ogni(200, batti);
   if (miaRiga) try { miaRiga.scrollIntoView({ block: "nearest" }); } catch (e) { /* niente */ }
-  return { chiudi: s.chiudi };
+  return { chiudi: s.chiudi, pronto(testo) { if (!bAvanti || !s.aperta) return; bAvanti.disabled = !!testo; scrivi(bAvanti, testo || "Avanti"); } };
 }
 
 // ── 4. LA BARRA D'ARRIVO ─────────────────────────────────────────────────────
@@ -695,7 +711,36 @@ export function tastiArrivo({ padrone = false, onRivincita, onEsci } = {}) {
   return { aggiorna: io.aggiorna, chiudi: io.chiudi };
 }
 
-// ── 5. LA TARGHETTA ──────────────────────────────────────────────────────────
+// ── 5. IL TEMPO DELLA FASE ───────────────────────────────────────────────────
+// Una pastiglia accanto al tasto Menu coi secondi che restano e quanti hanno finito,
+// e un filo in cima allo schermo che si accorcia. Non si tocca. Senza `scade` (le
+// cerimonie) si vede solo quanti hanno finito; con null si toglie.
+let tempo = null;
+export function mostraTempo(dati) {
+  if (!dati) { if (tempo) { clearInterval(tempo.orologio); tempo.b.remove(); tempo.filo.remove(); tempo = null; } return; }
+  mettiStile();
+  if (!tempo) {
+    const b = el("div"); b.id = "stanzaTempo"; b.setAttribute("role", "timer");
+    const filo = el("div"); filo.id = "stanzaFilo";
+    const t = tempo = { b, filo, n: el("b"), chi: el("span") };
+    b.append(t.n, t.chi);
+    document.body.append(filo, b);
+    t.orologio = setInterval(() => batti(t), 200);
+  }
+  Object.assign(tempo, { scade: dati.scade || 0, durata: Math.max(1, dati.durata || 30), pronti: dati.pronti || 0, su: dati.su || 0 });
+  batti(tempo);
+}
+function batti(t) {
+  const manca = t.scade ? Math.max(0, (t.scade - performance.now()) / 1000) : 0, n = Math.ceil(manca);
+  scrivi(t.n, t.scade ? String(n) : "");
+  scrivi(t.chi, t.su > 1 ? `Pronti ${t.pronti}/${t.su}` : "");
+  t.b.classList.toggle("poco", !!t.scade && n <= 5);
+  t.b.style.display = t.scade || (t.su > 1 && t.pronti) ? "" : "none";
+  t.filo.style.display = t.scade ? "" : "none";
+  t.filo.style.transform = `scaleX(${Math.min(1, manca / t.durata).toFixed(3)})`;
+}
+
+// ── 6. LA TARGHETTA ──────────────────────────────────────────────────────────
 let orologioAvviso = 0;
 export function avvisoStanza(testo, secondi = 4) {
   mettiStile();
