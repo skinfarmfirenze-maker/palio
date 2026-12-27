@@ -19716,7 +19716,7 @@ function showDemoClosedGate() {
   let taps = 0;
   ov.firstChild.addEventListener("click", () => {
     taps += 1;
-    if (taps >= 5) { ov.remove(); ensureAccountGate(); }
+    if (taps >= 5) { ov.remove(); apriAccesso(); }
   });
 }
 function showCountdownGate(targetTs, subtitleHtml) {
@@ -19798,10 +19798,21 @@ function getAccount() {
 function setAccount(a) { try { localStorage.setItem(ACCOUNT_KEY, JSON.stringify(a)); } catch (e) { /* niente */ } }
 function clearAccount() { try { localStorage.removeItem(ACCOUNT_KEY); } catch (e) { /* niente */ } }
 
-// Overlay di login/registrazione. Resta finché non si entra in un account.
+// All'avvio: si gioca anche SENZA account (Simone 27/12/2026). Chi non ce l'ha vede una
+// volta sola i comandi (prima uscivano appena iscritti) e in alto il tasto per accedere.
+const CHIAVE_BENVENUTO = "palio.benvenutoVisto";
 function ensureAccountGate() {
   if (document.getElementById("pwGate")) return;      // prima la password condivisa
-  if (getAccount()) { updateAccountChip(); maybeShowGameTips(); return; }   // già loggato → mostra i consigli (una tantum per TIPS_VERSION)
+  updateAccountChip();
+  if (!getAccount()) {
+    try {
+      if (localStorage.getItem(CHIAVE_BENVENUTO) !== "1") { localStorage.setItem(CHIAVE_BENVENUTO, "1"); openWelcomeTutorial(); }
+    } catch (e) { /* memoria spenta: niente tutorial a ogni apertura */ }
+  }
+  maybeShowGameTips();                                 // consigli, una tantum per TIPS_VERSION
+}
+// Overlay di login/registrazione: lo apre chi vuole, e si può chiudere.
+function apriAccesso() {
   if (document.getElementById("accountGate")) return;  // già aperto
 
   const ov = document.createElement("div");
@@ -19847,6 +19858,7 @@ function ensureAccountGate() {
     + '</div>'
     + '</div>'
     + '<div id="accErr" style="color:#e8896f;font-size:14px;min-height:18px;max-width:84vw"></div>'
+    + '<button type="button" id="accSenza" style="font:inherit;font-size:14px;background:none;border:none;color:#f3e7cf;opacity:.8;cursor:pointer;text-decoration:underline;min-height:44px;padding:4px 14px">Gioca senza account</button>'
     + '<a class="mini-privacy" href="privacy.html" target="_blank" rel="noopener" style="position:static;transform:none;margin-top:2px">Privacy</a>';
 
   document.body.appendChild(ov);
@@ -19940,6 +19952,7 @@ function ensureAccountGate() {
       .then(({ ok, j }) => { if (ok && j.ok) { registraCreazioneAccount(); finish(j.account, true); } else err.textContent = errMsg(j.error); })   // true = nuovo → tutorial
       .catch(() => { err.textContent = "Connessione assente. Riprova."; });
   };
+  $("accSenza").addEventListener("click", () => ov.remove());
   $("loginBtn").addEventListener("click", doLogin);
   $("signupBtn").addEventListener("click", doSignup);
   $("loginPw").addEventListener("keydown", (e) => { if (e.key === "Enter") doLogin(); });
@@ -19947,11 +19960,10 @@ function ensureAccountGate() {
   setTimeout(() => { try { $("loginEmail").focus(); } catch (e) { /* niente */ } }, 60);
 }
 
-// Chip in alto col nome dell'utente loggato + "Esci" (nel menu principale).
+// Chip in alto col nome dell'utente loggato + "Esci"; senza account c'è "Accedi" (nel menu principale).
 function updateAccountChip() {
   const acc = getAccount();
   let chip = document.getElementById("accountChip");
-  if (!acc) { if (chip) chip.remove(); return; }
   if (!chip) {
     chip = document.createElement("div");
     chip.id = "accountChip";
@@ -19959,6 +19971,13 @@ function updateAccountChip() {
       + "background:rgba(20,14,8,.72);border:1px solid rgba(240,203,53,.35);border-radius:999px;padding:6px 8px 6px 14px;"
       + "color:#f3e7cf;font-family:inherit;font-size:13.5px;backdrop-filter:blur(4px)";
     document.body.appendChild(chip);
+  }
+  const onMenu = !!(ui.screens && ui.screens.menu && ui.screens.menu.classList.contains("active"));
+  chip.style.display = onMenu ? "flex" : "none";   // Visibile solo in home: se non siamo sul menu, nascondilo subito.
+  if (!acc) {
+    chip.innerHTML = '<button type="button" id="accediBtn" style="font:inherit;font-size:13.5px;font-weight:700;color:#f3e7cf;background:none;border:none;cursor:pointer;padding:5px 8px 5px 0">Accedi</button>';
+    chip.querySelector("#accediBtn").addEventListener("click", apriAccesso);
+    return;
   }
   const cName = (CONTRADE.find((c) => c.id === acc.contrada) || {}).name;
   chip.innerHTML = `<button type="button" id="accountManageBtn" title="Modifica o elimina l'account" style="font:inherit;font-size:13.5px;color:#f3e7cf;background:none;border:none;cursor:pointer;padding:0;display:flex;align-items:center;gap:0">👤&nbsp;<b>${escapeHtml(acc.nome || "")}</b>${cName ? ` · <span style="opacity:.8">${escapeHtml(cName)}</span>` : ""}&nbsp;<span style="opacity:.55;font-size:11px">✎</span></button>`
@@ -19968,9 +19987,6 @@ function updateAccountChip() {
   if (lb) lb.addEventListener("click", () => { clearAccount(); chip.remove(); ensureAccountGate(); });
   const mb = chip.querySelector("#accountManageBtn");
   if (mb) mb.addEventListener("click", openAccountManage);
-  // Visibile solo in home: se non siamo sul menu, nascondilo subito.
-  const onMenu = !!(ui.screens && ui.screens.menu && ui.screens.menu.classList.contains("active"));
-  chip.style.display = onMenu ? "flex" : "none";
   maybeShowFeedbackBroadcast();   // popup "lascia un feedback" una tantum, alla prossima apertura
 }
 
@@ -20064,7 +20080,7 @@ function openWelcomeTutorial() {
 // l'account. Ogni operazione richiede la PASSWORD ATTUALE (autenticazione lato server).
 function openAccountManage() {
   const acc = getAccount();
-  if (!acc) { ensureAccountGate(); return; }
+  if (!acc) { apriAccesso(); return; }
   if (document.getElementById("accountManage")) return;
   const ov = document.createElement("div");
   ov.id = "accountManage";

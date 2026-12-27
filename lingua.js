@@ -18,7 +18,6 @@ export const EN = {
   "La grafica è migliore e puoi correre un palio ogni 20 minuti invece che ogni ora.": "The graphics are better and you can run a Palio every 20 minutes instead of every hour.",
   "Continua dal telefono": "Keep playing on the phone",
   "💻 Da computer si gioca meglio: grafica piena e un palio ogni 20 minuti": "💻 It plays better on a computer: full graphics and a Palio every 20 minutes",
-  "Approvato dal Consorzio per la Tutela del Palio di Siena": "Approved by the Consorzio per la Tutela del Palio di Siena",
   "È gratuito, per tutti": "It's free, for everyone",
   "Gioca": "Play",
   "🏆 Albo delle Vittorie": "🏆 Roll of Honour",
@@ -262,6 +261,8 @@ export const EN = {
 
   // ── PALIO CON GLI AMICI ──────────────────────────────────────────────────
   // menu e prima schermata (stanza-ui.js, game-3d.js)
+  "Accedi": "Sign in",
+  "Gioca senza account": "Play without an account",
   "Palio con gli amici": "Palio with friends",
   "Fino a 8, ognuno da casa sua: scegli una stanza da 1 a 8 e corri con chi c'è.":
     "Up to 8 players, each from their own home: pick a room from 1 to 8 and race whoever is there.",
