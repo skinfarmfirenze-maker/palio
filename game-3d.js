@@ -4839,7 +4839,7 @@ function recordPalioRun() {
     if (n >= 20) { n = 0; tot += 800; }
     localStorage.setItem("palio.bonus20", String(n));
     earnBudgetAll(tot);
-    if (typeof showMessage === "function") showMessage(`Sovvenzione: +${tot} denari a tutte le contrade`, 2.4, "good");
+    if (!state.stanza && typeof showMessage === "function") showMessage(`Sovvenzione: +${tot} denari a tutte le contrade`, 2.4, "good");
   } catch (e) { /* niente */ }
   // Il +1 ai palii dell'Albo GLOBALE non parte piu' da qui: viaggia con le righe
   // dei dati corse (teleRiga → teleSalva sul server), a gruppi di 3 palii. Prima
@@ -6694,6 +6694,7 @@ function savePersistentBudgets(budgets) {
 function budgetsRef() {
   const cmp = state.campaign;
   if (cmp && cmp.budgets) return cmp.budgets;
+  if (state.stanza) return state.stanza.tesoro || (state.stanza.tesoro = {});   // con gli amici i denari sono quelli della stanza
   if (!state.quickBudgets) state.quickBudgets = loadPersistentBudgets();
   return state.quickBudgets;
 }
@@ -6730,7 +6731,7 @@ function earnBudget(id, amount) {
   savePersistentBudgets(b);
 }
 // Accredito a TUTTE le contrade (sovvenzioni): passa dalle stesse funzioni.
-function earnBudgetAll(amount) { CONTRADE.forEach((c) => earnBudget(c.id, amount)); }
+function earnBudgetAll(amount) { if (state.stanza) return; CONTRADE.forEach((c) => earnBudget(c.id, amount)); }
 
 // Contatore SOLDI del giocatore, sempre in alto a destra durante tutte le fasi
 // pre-corsa della campagna (estrazione, tratta, ingaggio, accordi, corruzione).
@@ -7292,8 +7293,11 @@ const ASTA_STEP = 10;                 // rilanci a step di 10 denari
 const ASTA_BASE_SENZA_ACCORDO = 10;   // base se la rincorsa non ha già un accordo
 const ASTA_BLOCCO_RIVALE = 90;        // costo FISSO per "non darla alla rivale"
 
+// Con gli amici gli accordi sono quelli della stanza, e chi offre può essere un amico
+// qualunque: tiene l'asta chi ha aperto la stanza, gli altri mandano le offerte.
+function trattaIlComputer(h) { return !isHuman(h) && !(state.stanza && diGiocatore(h)); }
 function openAstaRincorsa() {
-  const cmp = state.campaign;
+  const cmp = state.stanza ? state.stanza.eco : state.campaign;
   if (!cmp || !cmp.active || state.asta) return;
   const rin = state.horses.find((h) => h.isRincorsa);
   if (!rin) return;
@@ -7310,7 +7314,7 @@ function openAstaRincorsa() {
   });
   // TRE Contrade decise a spendere quasi tutto pur di aggiudicarsela; le altre
   // rilanciano poco e di rado, così l'asta non esplode a ogni palio.
-  const aiIds = state.horses.filter((h) => !h.isRincorsa && !isHuman(h)).map((h) => h.id);
+  const aiIds = state.horses.filter((h) => !h.isRincorsa && trattaIlComputer(h)).map((h) => h.id);
   state.asta = {
     rincorsaId: rin.id,
     // La mossa GARANTITA al prepagante vale il DOPPIO di quanto ha pagato: l'asta
@@ -7383,7 +7387,7 @@ function updateAstaAI(dt) {
   A.aiCd -= dt;
   if (A.aiCd > 0) return;
   A.aiCd = 1.4 + Math.random() * 2.4;
-  const cand = state.horses.filter((h) => !h.isRincorsa && !isHuman(h) && !h.called && h.id !== A.bestBidder
+  const cand = state.horses.filter((h) => !h.isRincorsa && trattaIlComputer(h) && !h.called && h.id !== A.bestBidder
     && !(RIVALS[h.id] && RIVALS[h.id][A.rincorsaId]));   // #2: chi ha la rincorsa come rivale non tratta la mossa
   if (!cand.length) return;
   const h = cand[Math.floor(Math.random() * cand.length)];
@@ -7396,7 +7400,7 @@ function updateAstaAI(dt) {
   const next = (protegge ? Math.max(A.best, 2 * (A.prepaidAmount || 0)) : A.best) + ASTA_STEP;
   if (next > tetto) return;
   if (!decisa && Math.random() > 0.30) return;
-  if (astaBid(h.id, next) && A.bestBidder !== (state.campaign.contrada || {}).id && state.messageTimer <= 0) {
+  if (astaBid(h.id, next) && A.bestBidder !== ((state.campaign && state.campaign.contrada) || {}).id && state.messageTimer <= 0) {
     const c = CONTRADE.find((x) => x.id === h.id);
     showMessage(`${c ? c.name : h.name} offre ${next} alla rincorsa`, 1.2, "danger");
   }
@@ -7431,7 +7435,7 @@ function chiudiAstaRincorsa() {
 // il giocatore di rincorsa restava all'oscuro di tutta la trattativa che lo
 // riguardava. Vista di sola lettura: la mossa la decide comunque lui, entrando.
 function refreshAstaUIRincorsa(A, el, mioId) {
-  const nome = (id) => (CONTRADE.find((c) => c.id === id) || {}).name || id;
+  const nome = (id) => ((CONTRADE.find((c) => c.id === id) || {}).name || id) + tagAmico(id);
   // Ultime offerte, dalla più recente. Una riga per Contrada: di ciascuna si
   // mostra solo l'offerta più alta, altrimenti a furia di rilanci la lista
   // diventa un muro illeggibile.
@@ -7484,7 +7488,7 @@ function refreshAstaUI() {
   const A = state.asta;
   const cmp = state.campaign;
   const me = getPlayer();
-  const mioId = cmp && cmp.contrada ? cmp.contrada.id : null;
+  const mioId = state.stanza ? (me ? me.id : null) : cmp && cmp.contrada ? cmp.contrada.id : null;
   const attiva = !!(A && !A.chiusa && me && mioId && state.mode === "mossa" && isHuman(me));
   // #C: da TELEFONO durante la mossa nascondi i box "Posizione" e "Giro" (inutili lì)
   // → lo spazio in alto va ai pannelli dell'asta (spostati in alto su mobile).
@@ -7522,10 +7526,11 @@ function refreshAstaUI() {
   const proteggePrepagante = !!(A.prepaidHolder && A.bestBidder === A.prepaidHolder && mioId !== A.prepaidHolder);   // #1
   const floorBid = proteggePrepagante ? Math.max(A.best, 2 * (A.prepaidAmount || 0)) : A.best;   // soglia da scavalcare, mai sotto l'ultima offerta
   const rilanci = [10, 50, 100];   // 3 tasti: +10 / +50 / +100, MOSTRATI come cifra assoluta
-  const rivId = cmp.rival ? cmp.rival.id : null;
+  const rivale = state.stanza ? rivaleStanza(mioId) : cmp.rival;
+  const rivId = rivale ? rivale.id : null;
   const rivInGara = rivId && state.horses.some((h) => h.id === rivId && !h.isRincorsa);
   const bloccoFatto = !!A.blocco[mioId];
-  const chi = A.bestBidder ? (CONTRADE.find((c) => c.id === A.bestBidder) || {}).name : null;
+  const chi = A.bestBidder ? (CONTRADE.find((c) => c.id === A.bestBidder) || {}).name + (nomeAmico(A.bestBidder) ? `, ${escapeHtml(nomeAmico(A.bestBidder))}` : "") : null;
 
   // IMPORTANTE: questa funzione gira a ogni frame. Riscrivere innerHTML ogni volta
   // distruggeva e ricreava i pulsanti 60 volte al secondo, e il click del mouse non
@@ -7541,7 +7546,7 @@ function refreshAstaUI() {
   const ph = (window.innerWidth || 999) < 640;                       // #2: più compatto su telefono
   const bs = ph ? "padding:7px 9px;font-size:13px" : "padding:8px 14px;font-size:14px";
   const azione = inTesta
-    ? '<div id="astaLead" style="background:#2e7d4f;border-radius:8px;padding:6px 12px;font-weight:800">✓ La rincorsa ti darà la mossa</div>'
+    ? `<div id="astaLead" style="background:#2e7d4f;border-radius:8px;padding:6px 12px;font-weight:800">${rincorsaDiAmico() ? "✓ La tua offerta è la più alta: la mossa la dà un amico" : "✓ La rincorsa ti darà la mossa"}</div>`
     : rivaleERincorsa
       ? '<div style="opacity:.9;font-size:13px;color:#e8896f;font-weight:700">Non puoi comprare la mossa dalla tua rivale</div>'
       : `<div style="display:flex;gap:6px;justify-content:center;flex-wrap:wrap">`
@@ -7549,11 +7554,11 @@ function refreshAstaUI() {
         + `</div>`
         + (proteggePrepagante ? '<div style="opacity:.75;font-size:11px">mossa già pagata: serve il doppio</div>' : "");
   el.innerHTML =
-    `<div style="opacity:.85;font-size:${ph ? 12 : 14}px">Tratti con <b style="color:#f0cb35">${rinNome}</b> &nbsp;·&nbsp; hai <b style="color:#f0cb35">${mieiDenari}</b> denari</div>`
+    `<div style="opacity:.85;font-size:${ph ? 12 : 14}px">Tratti con <b style="color:#f0cb35">${rinNome}</b>${tagAmico(A.rincorsaId)} &nbsp;·&nbsp; hai <b style="color:#f0cb35">${mieiDenari}</b> denari</div>`
     + (inTesta || rivaleERincorsa ? "" : `<div style="font-size:${ph ? 13 : 15}px;font-weight:700">L'ultima offerta era <b style="color:#f0cb35">${A.best}</b>${chi ? ` (${chi})` : ""}, quanto offri?</div>`)
     + azione
     + (rivInGara && !bloccoFatto
-      ? `<button id="astaBlockBtn" type="button" style="font:inherit;cursor:pointer;border:1px solid rgba(240,203,53,.5);border-radius:8px;${bs};background:rgba(60,40,20,.9);color:#f3e7cf">Non darla a ${cmp.rival.name} · ${ASTA_BLOCCO_RIVALE}</button>`
+      ? `<button id="astaBlockBtn" type="button" style="font:inherit;cursor:pointer;border:1px solid rgba(240,203,53,.5);border-radius:8px;${bs};background:rgba(60,40,20,.9);color:#f3e7cf">Non darla a ${rivale.name} · ${ASTA_BLOCCO_RIVALE}</button>`
       : "")
     + (bloccoFatto ? '<div style="opacity:.8;font-size:12px">Hai pagato perché non la dia alla rivale</div>' : "");
 
@@ -7573,8 +7578,10 @@ function refreshAstaUI() {
       showMessage(`Hanno rilanciato: ora l'ultima offerta e' ${A2.best}`, 1.6, "danger");
       return;
     }
+    if (ospiteStanza()) { state.stanza.rete.manda({ k: "asta", base, inc }); return; }   // decide chi ha aperto la stanza
     if (astaBid(mioId, base + inc)) {
       showMessage(`Hai offerto ${base + inc} alla rincorsa`, 1.2, "good");
+      if (state.stanza) annunciaOfferta(me, base + inc);
       return;
     }
     // Denari insufficienti all'asta: invece del solo "non puoi", si offre lo spot
@@ -7600,6 +7607,7 @@ function refreshAstaUI() {
   }));
   const blk = document.getElementById("astaBlockBtn");
   if (blk) blk.addEventListener("click", () => {
+    if (ospiteStanza()) { state.stanza.rete.manda({ k: "asta", blocca: true }); return; }
     if (!astaBloccaRivale(mioId, rivId)) showMessage("Non hai abbastanza denari", 1.2, "danger");
   });
 }
@@ -10761,7 +10769,7 @@ function premiFianca(cavallo) {
       return;
     }
     if (!p.called || p.entering || p.fPremuto != null) return;
-    if (giocatoreHaLaMossa()) {         // la mossa è tua: F = parti a 5 (Simone 12/11), non si forza
+    if (giocatoreHaLaMossa(p)) {        // la mossa è tua: F = parti a 5 (Simone 12/11), non si forza
       p.speedSetting = ANDATURA_MAX;    // la partenza a chiamata la dà il ramo dei canapi
       p.fChiamata = true;               // al via parte come chi ha fiancato bene
       return;
@@ -11036,7 +11044,7 @@ function releaseRace() {
     state.tracciaSoloConti = state.soloAllenamento ? new Array(tracciaSlotTotali()).fill(0) : null;
     assegnaTracceAlleAI();
   }
-  if (state.chiamataA5) { const p = getPlayer(); if (p) p.chiamataNoStaminaT = 2; state.chiamataA5 = false; }   // partenza a chiamata: 0 stamina per 2s
+  if (state.chiamataA5) { const p = chiHaLaMossa(); if (p) p.chiamataNoStaminaT = 2; state.chiamataA5 = false; }   // partenza a chiamata: 0 stamina per 2s
   state.raceClock = 0;
   state.replay = { frames: [], acc: 0 };   // nuovo nastro per il replay
   state.raceRunout = 0;                     // niente runout ereditato dalla gara prima
@@ -11919,7 +11927,7 @@ function updateMossa(dt, time) {
         // 5 e si beccava la mossa falsa per averlo fatto. Adesso la rincorsa gli dà
         // la mossa e parte INSIEME a lui. Se la rincorsa non è ancora pronta il
         // giocatore si limita a stare addosso al canape, senza penalità.
-        if (giocatoreHaLaMossa()) {
+        if (giocatoreHaLaMossa(horse)) {
           const rin = state.horses.find((h) => h.isRincorsa);
           if (andatura >= ANDATURA_MAX && rin && rincorsaPronta()) {
             state.chiamataA5 = true;      // 0 stamina per i primi 2s (partenza a chiamata)
@@ -12848,19 +12856,19 @@ function updateRincorsa(rincorsa, dt) {
         // canapi e la rincorsa è in posizione per fiancare, quando porta l'andatura a 5
         // la rincorsa gli dà la mossa → parte LUI (senza forzare il canape, se allineato).
         let chiamataA5 = false;
-        const meAsta = getPlayer();
-        const ownsMossa = giocatoreHaLaMossa();
+        const meAsta = chiHaLaMossa();
+        const ownsMossa = giocatoreHaLaMossa(meAsta);
         const rinReady = rincorsaPronta();
-        if (ownsMossa && !state.cartelloMossaFatto) {
-          state.cartelloMossaFatto = true;       // una volta per palio, non a ogni frame
-          mostraCartello("Parti a 5 o premi F quando vuoi, la rincorsa ti darà la mossa", 2);
+        if (ownsMossa && state.cartelloMossaFatto !== meAsta.id) {
+          state.cartelloMossaFatto = meAsta.id;       // una volta per palio, non a ogni frame
+          perCavallo(meAsta, () => mostraCartello("Parti a 5 o premi F quando vuoi, la rincorsa ti darà la mossa", 2));
         }
         if (ownsMossa && rinReady) {
           if (Math.round(meAsta.speedSetting || 1) >= ANDATURA_MAX && isMossaAligned()) {
             chiamataA5 = true; state.chiamataA5 = true;                       // parte a chiamata
-          } else if (state.messageTimer <= 0) {
-            showMessage("Parti a 5 o premi F · ti do la mossa!", 1.0, "good");          // spingi a 5 per partire
-          }
+          } else perCavallo(meAsta, () => {
+            if (state.messageTimer <= 0) showMessage("Parti a 5 o premi F · ti do la mossa!", 1.0, "good");          // spingi a 5 per partire
+          });
         }
         // ── SE LA RINCORSA E' IL TUO CAVALLO, FIANCHI TU ────────────────────
         // Questo ramo e' quello dell'AI, e ci si finisce anche col cavallo del
@@ -13110,15 +13118,25 @@ function rincorsaPronta() {
   return campoSchierato() && state.mossaTimer >= mossaMinEff()
     && (state.rincorsaWait || 0) >= 15;
 }
-function giocatoreHaLaMossa() {
-  const me = getPlayer();
+function giocatoreHaLaMossa(me = getPlayer()) {
   return !!(state.asta && me && !me.isRincorsa && me.called && !me.entering
-    && state.asta.bestBidder === me.id);
+    && state.asta.bestBidder === me.id && !rincorsaDiAmico());
+}
+// Con gli amici chi ha comprato la mossa può non essere a questo schermo…
+function chiHaLaMossa() {
+  const A = state.stanza && state.asta;
+  return (A && state.horses.find((h) => h.id === A.bestBidder && diGiocatore(h) && !h.staccato)) || getPlayer();
+}
+// …e la rincorsa può essere uno di loro: allora entra quando vuole lui, niente «parti a 5».
+function rincorsaDiAmico() {
+  if (!state.stanza) return false;
+  return !!(state.asta && state.asta.umana) || isHuman(state.horses.find((h) => h.isRincorsa));
 }
 
 // CARTELLO al centro dello schermo, un paio di secondi: si usa per l'avviso della
 // mossa comprata, quando il giocatore arriva ai canapi.
 function mostraCartello(testo, secondi = 2) {
+  if (padroneStanza() && state.stanza.per && state.stanza.per !== "io") { accodaStanza(state.stanza.per, ["C", testo, secondi]); return; }
   const vecchio = document.getElementById("cartelloMossa");
   if (vecchio) vecchio.remove();
   const el = document.createElement("div");
@@ -17880,7 +17898,7 @@ function staccaCavallo(h) {
   h.autopilot = true;
 }
 function riprendiCavallo(h) {
-  h.staccato = false; h.comandi = NESSUN_COMANDO; h.ackN = 0; h.ultimoC = 0;
+  h.staccato = false; h.comandi = NESSUN_COMANDO; h.ackN = 0; h.ultimoC = 0; h.astaVista = "";
   if (h.scosso || h.finishTime) return;
   h.autopilot = false;
   if (state.mode === "race") {
@@ -18074,9 +18092,9 @@ function siParteStanza() {
 //   S.prep = la fase in corso, solo da lui (chi è pronto, scelte, tempo)
 //   S.fase = quello che si vede a QUESTO schermo, uguale per lui e per gli ospiti
 // Chi sceglie manda un ordine (mandaFase → ordineFase) e riceve la vista nuova
-// (vistaFase → riceviFase). Dove si sceglie ci sono 30 secondi; se finiscono tutti
+// (vistaFase → riceviFase). Dove si sceglie ci sono 30 secondi (40 per gli accordi, Simone 26/12); se finiscono tutti
 // prima si va avanti subito. Le schermate sono quelle di sempre.
-const STANZA_FASI = { estrazione: 30, voto: 30, tratta: 40, fantino: 30, accoppiate: 8, accordi: 30, proposte: 30, corruzione: 30 };
+const STANZA_FASI = { estrazione: 30, voto: 30, tratta: 40, fantino: 30, accoppiate: 8, accordi: 40, proposte: 30, corruzione: 30 };
 const STANZA_SCELTE = ["voto", "fantino", "accordi", "proposte", "corruzione"];   // qui si vede il tempo che scorre
 const STANZA_ORDINI = ["pronto", "voto", "fantino", "proposta", "risposta", "corrompi"];
 const STANZA_TRATTA_SVELTA = 2;     // la Tratta con gli amici va al doppio: una trentina di secondi
@@ -18650,7 +18668,7 @@ function regolaAccordiStanza() {
     denariStanza(paga, -quanti); denariStanza(a.helper, quanti);
   });
 }
-// La scena, uguale per tutti: le dieci della sorte, niente campagna, niente asta.
+// La scena, uguale per tutti: le dieci della sorte, niente campagna. L'asta si apre alla prima uscita.
 function montaScenaStanza() {
   chiudiFase();
   chiudiSchermateStanza();
@@ -18704,11 +18722,63 @@ function messaggioDaOspite(id, m) {
   inSimulazione(() => perCavallo(h, () => {
     if (m.k === "a" && (m.d === 1 || m.d === -1)) { S.zitto = true; try { adjustPlayerSpeed(m.d, h); } finally { S.zitto = false; } }
     else if (m.k === "f") premiFianca(h);
+    else if (m.k === "asta") offertaAmico(h, m);
     else if (m.k === "nt") playerTouchNerbata(h);
     else if (m.k === "n") tiraNerbata(h, m.s < 0 ? -1 : 1, state.mode === "mossa" ? "mossa" : "race");
   }));
   S.premuto = null;
 }
+
+// ── l'asta della rincorsa con gli amici ──────────────────────────────────────
+// La tiene chi ha aperto la stanza (state.asta è la sua); a ogni amico arriva una
+// copia con i suoi denari, e il pannello è quello di sempre (refreshAstaUI).
+function offertaAmico(h, m) {
+  const A = state.asta, no = (t) => showMessage(t, 1.6, "danger");
+  if (!A || A.chiusa || state.mode !== "mossa" || h.isRincorsa) return;
+  if (h.called) { no("Ti hanno già chiamato: non puoi più trattare"); return; }
+  if (m.blocca) {
+    const riv = rivaleStanza(h.id);
+    if (!riv || A.blocco[h.id] || !state.horses.some((o) => o.id === riv.id && !o.isRincorsa)) return;
+    if (!astaBloccaRivale(h.id, riv.id)) no("Non hai abbastanza denari");
+    return;
+  }
+  if (![10, 50, 100].includes(m.inc)) return;
+  const base = A.prepaidHolder && A.bestBidder === A.prepaidHolder && h.id !== A.prepaidHolder ? Math.max(A.best, 2 * (A.prepaidAmount || 0)) : A.best;
+  if (m.base !== base) { no(`Hanno rilanciato: ora l'ultima offerta e' ${A.best}`); return; }
+  if (A.bestBidder === h.id) return;
+  if (astaBid(h.id, base + m.inc)) {
+    showMessage(`Hai offerto ${base + m.inc} alla rincorsa`, 1.2, "good");
+    perTutti(() => annunciaOfferta(h, base + m.inc));
+  } else no(A.rifiuto === "rivale" ? "Non puoi comprare la mossa dalla tua rivale" : "Non hai abbastanza denari");
+}
+function annunciaOfferta(chi, quanto) {
+  state.horses.forEach((o) => {
+    if (o !== chi && diGiocatore(o) && !o.staccato) perCavallo(o, () => showMessage(`${chi.name} offre ${quanto} alla rincorsa`, 1.2, "danger"));
+  });
+}
+function mandaAsta() {
+  const S = state.stanza, A = state.asta;
+  if (!A) return;
+  A.umana = isHuman(state.horses.find((h) => h.isRincorsa));
+  state.horses.forEach((h) => {
+    if (!h.remoto || h.staccato) return;
+    const m = { k: "asta", r: A.rincorsaId, umana: A.umana, best: A.best, chi: A.bestBidder, pre: A.prepaidHolder, posta: A.prepaidAmount, chiusa: A.chiusa,
+      denari: S.tesoro[h.id] || 0, pagati: A.paid[h.id] || 0, blocco: A.blocco[h.id] || null, offerte: h.isRincorsa ? A.offerte : [] };
+    const vista = JSON.stringify(m);
+    if (vista === h.astaVista) return;
+    h.astaVista = vista; S.rete.manda(h.remoto, m);
+  });
+}
+function riceviAsta(m) {
+  const S = state.stanza, io = getPlayer();
+  if (!S.inPista || !io) return;
+  const id = (x) => (CONTRADE.some((c) => c.id === x) ? x : null), n = (x) => Math.round(numero(x, 0, 99999, 0));
+  S.tesoro = { [io.id]: n(m.denari) };
+  state.asta = { rincorsaId: id(m.r), umana: !!m.umana, best: n(m.best), bestBidder: id(m.chi), prepaidHolder: id(m.pre), prepaidAmount: n(m.posta), chiusa: !!m.chiusa,
+    paid: { [io.id]: n(m.pagati) }, blocco: m.blocco ? { [io.id]: { amount: n(m.blocco.amount), target: id(m.blocco.target) } } : {},
+    offerte: (Array.isArray(m.offerte) ? m.offerte : []).slice(-40).filter((o) => o && id(o.id)).map((o) => ({ id: o.id, amount: n(o.amount), blocco: !!o.blocco, target: id(o.target) })) };
+}
+function chiudiPannelloAsta() { const el = document.getElementById("astaPanel"); if (el) el.remove(); }
 
 // ── DAL PADRONE: raccontare la corsa ─────────────────────────────────────────
 // Le cose che cambiano di colpo si riconoscono confrontando ogni cavallo con com'era
@@ -18780,6 +18850,7 @@ function trasmettiStanza(dt) {
   if (adesso - S.ultimaFoto < STANZA_FOTO_MS) return;
   S.ultimaFoto = adesso - S.ultimaFoto > 200 ? adesso : S.ultimaFoto + STANZA_FOTO_MS;
   if (!dentro.length) return;
+  mandaAsta();
   S.seq = (S.seq + 1) & 65535;
   const rin = state.horses.findIndex((h) => h.isRincorsa && h.revealed);
   const testa = { seq: S.seq, t, fase: state.mode === "mossa" ? 1 : state.mode === "race" ? 2 : state.mode === "finished" ? 3 : 0,
@@ -18826,6 +18897,7 @@ function messaggioDalPadrone(m) {
   if (!m || typeof m !== "object") return;
   if (m.k === "e") { if (S.inPista && Array.isArray(m.l)) m.l.forEach((e) => S.eventi.push({ t: m.t, e, a: performance.now() })); return; }
   if (m.k === "st") { S.attesa = m.w; return; }
+  if (m.k === "asta") { riceviAsta(m); return; }
   if (m.k === "rifiuto") { aggiornaSala(); return; }
   if (m.k === "sala") {
     S.giocatori = Array.isArray(m.giocatori) ? m.giocatori : [];
@@ -18890,6 +18962,7 @@ function eventoStanza(e, vecchio) {
     if (vecchio && i !== "stopSuoniCorsa" && i !== "fadePalioSound" && !(args[1] && args[1].loop)) return;
     try { SUONI_STANZA[i](...args); } catch (err) { /* niente */ }
   } else if (k === "M") { if (!vecchio) showMessage(String(e[1]), clamp(Number(e[2]) || 1, 0.2, 8), e[3] === "good" || e[3] === "danger" ? e[3] : ""); }
+  else if (k === "C") { if (!vecchio) mostraCartello(String(e[1]), clamp(Number(e[2]) || 2, 0.5, 5)); }
   else if (k === "K") state.cameraShake = Math.max(state.cameraShake || 0, clamp(Number(i) || 0, 0, 0.7));
   else if (k === "V") mostraVittoriaOspite([e[1], e[2]]);
   else if (!h) return;
@@ -18964,6 +19037,7 @@ function cambiaFaseOspite(T) {
   S.faseVista = T.fase;
   if (T.fase === 2) {
     state.mode = "race";
+    chiudiPannelloAsta();
     state.canapiDrop = 0.001; state.canapiDropTimer = Math.max(0.01, 5 - T.corsaT); state.raceRunout = 0;
     state.announce = { prevRank: null, lastLap: false, finishNear: false, headToHead: false };
     state.replay = { frames: [], acc: 0 };      // «Rivedi il Palio» funziona anche dagli amici
@@ -19046,6 +19120,7 @@ function aggiornaOspite(dt, time) {
     const rin = state.horses[T.rin];
     updateRincorsaHud(rin);
     updateRincorsaWatcher(rin);
+    refreshAstaUI();
   } else {
     sfumaCanapoPosteriore(dt);
     recordReplayFrame(dt);
@@ -19080,6 +19155,7 @@ function tornaInSala() {
   const S = state.stanza;
   if (state.mode === "replayWin") endWinnerReplay();
   spegniFase(S.prep); S.prep = null; S.eco = null;
+  chiudiPannelloAsta();
   if (S.fase) chiudiFase();
   S.inPista = false; S.sorte = null; S.vittoria = null; S.coda = []; S.eventi = [];
   chiudiSchermateStanza(); S.sala = null;
@@ -19092,7 +19168,8 @@ function tornaInSala() {
 function lasciaStanza(schermateSu = false) {
   const S = state.stanza;
   if (!S || S.resta) return;
-  state.stanza = null;
+  state.stanza = null; state.asta = null;
+  chiudiPannelloAsta();
   if (state.mode === "replayWin") endWinnerReplay();
   spegniFase(S.prep);
   if (S.fase) chiudiFase();

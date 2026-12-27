@@ -341,6 +341,7 @@ export const EN = {
   // corsa, arrivo
   "Tu": "You",
   "Sei tu la RINCORSA!": "You're the RINCORSA!",
+  "Ti hanno già chiamato: non puoi più trattare": "You've already been called: no more bidding",
   "Rivincita": "Rematch",
   "Aspetta: la rivincita la chiede chi ha aperto la stanza.": "Wait: the rematch is called by whoever opened the room.",
   "Se esci il palio finisce per tutti. Tocca ancora Menu per uscire.": "If you leave, the Palio ends for everyone. Tap Menu again to leave.",
