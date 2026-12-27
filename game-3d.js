@@ -6462,11 +6462,16 @@ function openModeChooser() {
     const k = document.createElement("p"); k.className = "cmp-kicker"; k.textContent = "Come vuoi giocare";
     const t = document.createElement("div"); t.className = "cmp-title"; t.textContent = "Palio Game";
     const row = document.createElement("div"); row.style.cssText = "display:flex;gap:18px;flex-wrap:wrap;justify-content:center;margin-top:8px";
-    const col = (label, sub, bg, onClick) => {
-      const c = document.createElement("div"); c.style.cssText = "flex:1;min-width:200px";
+    // Sul sito pubblico si prova solo il multiplayer: Paliata veloce e Campagna si vedono spente
+    // e non si toccano. Su /creator restano accese (Simone 27/12).
+    const spento = !suCreator();
+    const col = (label, sub, bg, onClick, spenta = false) => {
+      const c = document.createElement("div"); c.style.cssText = "flex:1;min-width:200px" + (spenta ? ";opacity:.32;filter:grayscale(1)" : "");
       const b = document.createElement("button"); b.className = "cmp-btn"; b.style.background = bg; b.style.width = "100%"; b.textContent = label;
       const s = document.createElement("div"); s.className = "cmp-text"; s.style.fontSize = "14px"; s.style.marginTop = "8px"; s.textContent = sub;
-      c.append(b, s); b.addEventListener("click", onClick); return c;
+      c.append(b, s);
+      if (spenta) { b.disabled = true; b.style.cursor = "not-allowed"; } else b.addEventListener("click", onClick);
+      return c;
     };
     row.append(
       col("Paliata veloce", "Un singolo palio, subito in pista.", "#c22530", () => {
@@ -6487,7 +6492,7 @@ function openModeChooser() {
         // ogni paliata. Sono l'unico universo di questo account e si portano dietro
         // tutto quello che e' stato speso e incassato, palio dopo palio.
         closeCampaignOverlay(); openSelectScreen();
-      }),
+      }, spento),
       col("Campagna", "Diventa Capitano: 8 palii in 4 anni.", "#2e6b46", () => {
         const tetto = limitePaliiAttesaMs();
         if (tetto > 0) { toastMsg(testoAttesaLimite(tetto), 5600); teleEvento("attesa", "limite"); return; }
@@ -6505,7 +6510,7 @@ function openModeChooser() {
         if (saved) {
           if (confirm("Hai una Campagna in corso salvata: iniziarne una NUOVA la cancella. Procedere?")) { clearCampaignSave(); start(); }
         } else { start(); }
-      })
+      }, spento)
     );
     // Se c'è una campagna salvata, aggiungi la colonna "Riprendi la Campagna".
     const saved = loadCampaignSave();
@@ -6513,7 +6518,7 @@ function openModeChooser() {
       const cName = (CONTRADE.find((c) => c.id === saved.contradaId) || {}).name || "";
       row.append(col("Riprendi la Campagna", `${cName} · palio ${(saved.palioIndex || 0) + 1} · vittorie ${saved.wins || 0}.`, "#3a5db8", () => {
         closeCampaignOverlay(); resumeCampaign();
-      }));
+      }, spento));
     }
     // ── PROVA DIRETTA (solo su /creator, Simone 11/11): al posto del «corri da
     // solo». DRITTI ALLA MOSSA: niente scelta della Contrada (si corre con l'ultima
@@ -19993,7 +19998,8 @@ function apriAccesso() {
   setTimeout(() => { try { $("loginEmail").focus(); } catch (e) { /* niente */ } }, 60);
 }
 
-// Chip in alto col nome dell'utente loggato + "Esci"; senza account c'è "Accedi" (nel menu principale).
+// Chip in alto col nome dell'utente loggato + "Esci". Senza account sul sito pubblico non c'è
+// niente; «Accedi» resta solo su /creator (Simone 27/12: «no account»).
 function updateAccountChip() {
   const acc = getAccount();
   let chip = document.getElementById("accountChip");
@@ -20007,6 +20013,7 @@ function updateAccountChip() {
   }
   const onMenu = !!(ui.screens && ui.screens.menu && ui.screens.menu.classList.contains("active"));
   chip.style.display = onMenu ? "flex" : "none";   // Visibile solo in home: se non siamo sul menu, nascondilo subito.
+  if (!acc && !suCreator()) { chip.remove(); return; }
   if (!acc) {
     chip.innerHTML = '<button type="button" id="accediBtn" style="font:inherit;font-size:13.5px;font-weight:700;color:#f3e7cf;background:none;border:none;cursor:pointer;padding:5px 8px 5px 0">Accedi</button>';
     chip.querySelector("#accediBtn").addEventListener("click", apriAccesso);
