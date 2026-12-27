@@ -64,8 +64,10 @@ const STILE = `
 #stanzaOverlay .stz-stanza small:empty{display:none}
 #stanzaOverlay .stz-stanza.aperta{border-color:#5bbf6a;background:rgba(91,191,106,.16)}
 #stanzaOverlay .stz-stanza.aperta span{color:#9be3a5}
-#stanzaOverlay .stz-stanza.corsa b,#stanzaOverlay .stz-stanza.piena b{color:rgba(243,233,214,.55)}
-#stanzaOverlay .stz-stanza.corsa span,#stanzaOverlay .stz-stanza.piena span{color:#ffb09a}
+#stanzaOverlay .stz-stanza.corsa{border-color:rgba(240,203,53,.6);background:rgba(240,203,53,.1)}
+#stanzaOverlay .stz-stanza.corsa span{color:#f0cb35}
+#stanzaOverlay .stz-stanza.piena b{color:rgba(243,233,214,.55)}
+#stanzaOverlay .stz-stanza.piena span{color:#ffb09a}
 #stanzaOverlay .stz-stanza.scelta{border-color:#f0cb35;background:rgba(240,203,53,.16)}
 #stanzaOverlay .stz-stanza:disabled{cursor:default;filter:none}
 #stanzaOverlay .stz-stanza:disabled:not(.scelta){opacity:.5}
@@ -255,6 +257,12 @@ body.stanza-arrivo #screenResults .panel{max-height:100%}
 #stanzaTempo.poco b{color:#ff8a6b}
 #stanzaFilo{position:fixed;z-index:210;pointer-events:none;top:0;left:0;right:0;height:4px;background:#f0cb35;transform-origin:left center;transition:transform .2s linear}
 
+/* ── Chi guarda: niente comandi, e una pastiglia in basso ── */
+body.stanza-guarda .hud-bottom-left,body.stanza-guarda #touchControls{display:none !important}
+#stanzaGuarda{position:fixed;z-index:60;pointer-events:none;bottom:calc(env(safe-area-inset-bottom,0px) + 14px);left:50%;transform:translateX(-50%);
+  max-width:calc(100vw - 2*var(--margine-sicuro,0px) - 240px);padding:8px 18px;border-radius:999px;background:rgba(20,14,8,.88);border:1px solid rgba(240,203,53,.55);
+  color:#f3e7cf;font-family:inherit;font-size:15px;line-height:1.3;text-align:center;box-sizing:border-box}
+
 /* ── Targhetta: in alto, non si tocca (i clic passano sotto) ── */
 #stanzaAvviso{position:fixed;z-index:10002;pointer-events:none;top:calc(env(safe-area-inset-top,0px) + 10px);left:50%;transform:translateX(-50%);
   width:max-content;max-width:min(440px,calc(100vw - 2*var(--margine-sicuro,0px) - 24px));padding:8px 16px;border-radius:10px;
@@ -412,7 +420,7 @@ export function apriSceltaStanza({ nome = "", ultima = "", leggi, onApri, onEntr
   const s = apriSchermata("scelta");
   let occupata = false, scelta = 0, leggendo = false, avvisoVivo = false, senzaRete = false;
   let stanze = null;                                        // null = ancora non si sa
-  s.testa.append(el("p", "cmp-kicker", "Da 2 a 8, ognuno da casa sua"), el("div", "cmp-title", "Palio con gli amici"));
+  s.testa.append(el("p", "cmp-kicker", "Fino a 8, ognuno da casa sua"), el("div", "cmp-title", "Palio con gli amici"));
 
   const campoNome = campo({ maxlength: "16", enterkeyhint: "done", autocapitalize: "words", placeholder: "Come ti chiami" }, () => campoNome.blur());
   campoNome.value = pulisciNome(nome);
@@ -426,7 +434,7 @@ export function apriSceltaStanza({ nome = "", ultima = "", leggi, onApri, onEntr
     tessere.push({ n, b, sopra, sotto });
     griglia.appendChild(b);
   }
-  s.corpo.append(rigaNome, el("p", "stz-invito", "Tocca una stanza: se è libera la apri tu, se c'è già qualcuno ci corri insieme."), griglia);
+  s.corpo.append(rigaNome, el("p", "stz-invito", "Tocca una stanza: se è libera la apri tu, se c'è già qualcuno ci corri insieme. A palio in corso guardi, e corri alla rivincita."), griglia);
 
   const detto = el("div", "stz-detto"); detto.setAttribute("role", "status");
   const indietro = tasto("stz-secondo", "‹ Indietro", () => { if (!s.aperta) return; s.chiudi(); chiama(onIndietro); });
@@ -441,10 +449,7 @@ export function apriSceltaStanza({ nome = "", ultima = "", leggi, onApri, onEntr
     if (occupata || !s.aperta) return;
     const x = stanza(n), chi = pulisciNome(campoNome.value);
     if (!chi) { dici("Scrivi prima il tuo nome.", true); campoNome.focus(); return; }
-    if (!eraMia(x)) {
-      if (x.stato === "corsa") { dici(`Nella stanza ${n} c'è un palio in corso: scegline un'altra o aspetta che finisca.`, true); return; }
-      if (piena(x)) { dici(`La stanza ${n} è piena: scegline un'altra.`, true); return; }
-    }
+    if (piena(x) && !eraMia(x)) { dici(`La stanza ${n} è piena: scegline un'altra.`, true); return; }
     campoNome.blur();   // giu' la tastiera del telefono
     scelta = n;
     const libera = x.stato === "libera" || !x.stato;       // se non si sa si prova ad aprirla: se e' presa si entra
@@ -453,13 +458,13 @@ export function apriSceltaStanza({ nome = "", ultima = "", leggi, onApri, onEntr
   }
   function disegna() {
     tessere.forEach(({ n, b, sopra, sotto }) => {
-      const x = stanza(n), corsa = inCorso(x) && !eraMia(x), tutta = !inCorso(x) && piena(x);
+      const x = stanza(n), tutta = piena(x) && !eraMia(x), corsa = inCorso(x) && !eraMia(x) && !tutta;      // a palio in corso si entra a guardare
       const aperta = !corsa && !tutta && !!x.stato && x.stato !== "libera", chi = x.stato && x.stato !== "libera" ? pulisciNome(x.nome) || "Amico" : "";
       b.classList.toggle("aperta", aperta); b.classList.toggle("corsa", corsa); b.classList.toggle("piena", tutta);
       b.classList.toggle("scelta", occupata && scelta === n);
       b.disabled = occupata;
       scrivi(sopra, !x.stato ? "…" : x.stato === "libera" ? "Libera" : eraMia(x) ? "Rientra" : corsa ? "Palio in corso" : tutta ? "Piena" : chi);
-      scrivi(sotto, x.stato && x.stato !== "libera" ? `${Math.max(1, Math.min(POSTI, Number(x.giocatori) || 1))} su ${POSTI}` : "");
+      scrivi(sotto, x.stato && x.stato !== "libera" ? `${corsa ? "Guarda · " : ""}${Math.max(1, Math.min(POSTI, Number(x.giocatori) || 1))} su ${POSTI}` : "");
     });
     campoNome.disabled = occupata;
   }
@@ -476,6 +481,8 @@ export function apriSceltaStanza({ nome = "", ultima = "", leggi, onApri, onEntr
     else if (!stanze && !avvisoVivo) { dici("Internet non risponde. Controlla la connessione e riprova.", true); senzaRete = true; }
   }
   disegna(); rileggi(); s.ogni(RILEGGI_MS, rileggi);
+  const torna = () => { if (!s.aperta) document.removeEventListener("visibilitychange", torna); else rileggi(); };      // tornando alla pagina l'elenco era vecchio
+  document.addEventListener("visibilitychange", torna);
   // Il cursore va da solo sul nome solo se manca, e mai sul telefono (salirebbe la tastiera).
   try { if (!campoNome.value && matchMedia("(pointer: fine)").matches) campoNome.focus(); } catch (e) { /* niente */ }
 
@@ -561,10 +568,9 @@ export function apriSala({ contrade = [], padrone = false, onScegli, onParti, on
     clearTimeout(orologioAvviso);
     orologioAvviso = s.dopo(3500, () => { avviso = ""; disegna(); });
   }
-  // "" = si puo' partire: almeno in due collegati, e tutti con la Contrada.
+  // "" = si puo' partire: tutti i collegati con la Contrada. Anche in uno solo (Simone 27/12).
   function cosaManca() {
     const qui = giocatori.filter(collegato);
-    if (qui.length < 2) return `Sei nella stanza ${codiceOra || "·"}: aspetta che entri almeno un altro.`;
     const senza = qui.filter((g) => !g.contrada);
     if (!senza.length) return "";
     if (senza.some((g) => g.io)) return "Scegli la tua Contrada.";
@@ -589,7 +595,7 @@ export function apriSala({ contrade = [], padrone = false, onScegli, onParti, on
     const manca = cosaManca();
     if (bParti) { bParti.classList.toggle("spento", !!manca); bParti.setAttribute("aria-disabled", manca ? "true" : "false"); }
     let testo = avviso || messaggio;
-    if (!testo && padrone) testo = manca || "Ci siete tutti: si può partire!";
+    if (!testo && padrone) testo = manca || (giocatori.filter(collegato).length < 2 ? "Puoi partire subito: chi entra dopo guarda, e corre alla rivincita." : "Ci siete tutti: si può partire!");
     if (!testo) testo = io && !io.contrada ? "Scegli la tua Contrada: chi arriva primo la prende." : "Aspetta: parte chi ha aperto la stanza.";
     scrivi(detto, testo);
   }
@@ -773,6 +779,18 @@ export function avvisoStanza(testo, secondi = 4) {
   t.classList.toggle("in-corsa", !!document.querySelector("#hud.visible"));
   document.body.appendChild(t);
   orologioAvviso = setTimeout(() => t.remove(), Math.max(0.5, Number(secondi) || 4) * 1000);
+}
+
+// ── 7. CHI GUARDA ────────────────────────────────────────────────────────────
+// A palio gia' partito: chi segue la telecamera. Con null si toglie e tornano i comandi.
+export function mostraGuarda(nome) {
+  const vecchia = document.getElementById("stanzaGuarda"); if (vecchia) vecchia.remove();
+  document.body.classList.toggle("stanza-guarda", !!nome);
+  if (!nome) return;
+  mettiStile();
+  const t = el("div", "", `Guardi ${nome}: corri alla rivincita`); t.id = "stanzaGuarda";
+  t.setAttribute("role", "status");
+  document.body.appendChild(t);
 }
 
 // Via schermata e barra. La targhetta resta (sparisce da sola): spesso e' proprio

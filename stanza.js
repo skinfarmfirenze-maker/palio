@@ -34,6 +34,7 @@ const MAX_PROVE = 8;             // connessioni in prova insieme sul padrone: le
 const ATTESA_ICE = 2500;          // raccolta degli indirizzi: al massimo questo
 const BATTITO = 1000;             // l'ospite si fa sentire ogni secondo
 const SILENZIO_OSPITE = 4000;     // il padrone lo da' per uscito
+const SILENZIO_GUARDA = 20000;    // chi guarda e basta: nessuno aspetta lui, e mentre carica la Piazza tace per secondi
 const SILENZIO_PADRONE = 5000;    // l'ospite da' la linea per persa
 // Quando la linea non sta dietro le foto si buttano, non si accodano: in fila al
 // massimo una decina (mezzo secondo), mai piu' di 64 KB. Con 64 KB fissi e foto da
@@ -48,6 +49,19 @@ const RINNOVO = 40000;            // sul server la stanza dura 2 minuti: si rinn
 
 const ora = () => performance.now();
 const dormi = (ms) => new Promise((ok) => setTimeout(ok, ms));
+// Batte anche a pagina nascosta. Li' il browser rallenta i conti alla rovescia normali (Safari
+// fino a 30 s fra un colpo e l'altro) e chi ha aperto la stanza non rispondeva a chi voleva
+// entrare: «Aspetto chi ha aperto la stanza…» restava fermo mezzo minuto (Simone 27/12).
+function battito(f, ms) {
+  let w = null;
+  const t = setInterval(f, ms);
+  try {
+    const u = URL.createObjectURL(new Blob([`setInterval(()=>postMessage(0),${ms})`], { type: "text/javascript" }));
+    w = new Worker(u); URL.revokeObjectURL(u);
+    w.onmessage = () => { if (nascosta()) f(); };
+  } catch (e) { /* resta quello normale */ }
+  return () => { clearInterval(t); if (w) w.terminate(); };
+}
 const nascosta = () => typeof document !== "undefined" && document.hidden === true;
 const ascolta = (chi, cosa, f) => { chi.addEventListener(cosa, f); return () => chi.removeEventListener(cosa, f); };
 function chiama(f, ...a) {
@@ -162,10 +176,9 @@ function creaFilo(ev) {
       await pc.setLocalDescription(tipo === "offer" ? await pc.createOffer() : await pc.createAnswer());
       if (pc.iceGatheringState !== "complete") {
         await new Promise((ok) => {
-          const t = setTimeout(ok, ATTESA_ICE);
-          pc.addEventListener("icegatheringstatechange", () => {
-            if (pc.iceGatheringState === "complete") { clearTimeout(t); ok(); }
-          });
+          const da = ora(), basta = () => { ferma(); ok(); };
+          const ferma = battito(() => { if (ora() - da >= ATTESA_ICE) basta(); }, 250);
+          pc.addEventListener("icegatheringstatechange", () => { if (pc.iceGatheringState === "complete") basta(); });
         });
       }
       return pc.localDescription.sdp;
@@ -195,7 +208,7 @@ function creaFilo(ev) {
 // pagina o perde la linea a corsa iniziata non potrebbe mai rientrare. Chi e'
 // nuovo in quel momento resta fuori finche' non si torna a cercare.
 // ══════════════════════════════════════════════════════════════════════════════
-export function apriStanza({ codice: numero, info, onCodice, onEntra, onEsce, onMsg, onVeloce, onErrore } = {}) {
+export function apriStanza({ codice: numero, info, guarda: soloGuarda, onCodice, onEntra, onEsce, onMsg, onVeloce, onErrore } = {}) {
   const ospiti = new Map();      // id → { id, nome, filo, pag, dentro, visto, nascosto, ping, perso }
   const prove = new Set();       // fili non ancora aperti
   const stop = [];               // cosa smontare alla chiusura
@@ -342,7 +355,7 @@ export function apriStanza({ codice: numero, info, onCodice, onEntra, onEsce, on
     for (const g of ospiti.values()) {
       // Se ci siamo bloccati NOI (caricamento, computer che dormiva) il silenzio non e' colpa loro.
       if (buco > 2000) g.visto += buco;
-      if (g.dentro && t - g.visto > SILENZIO_OSPITE) esce(g, true);
+      if (g.dentro && t - g.visto > (soloGuarda && soloGuarda(g.id) ? SILENZIO_GUARDA : SILENZIO_OSPITE)) esce(g, true);
     }
     // Le offerte rimandate entrano appena si libera un posto, finche' sono fresche
     // (l'ospite aspetta la risposta al massimo 45 s).
@@ -378,8 +391,7 @@ export function apriStanza({ codice: numero, info, onCodice, onEntra, onEsce, on
     if (chiusa) { if (r && r.ok) chiedi({ azione: "chiudi", codice: n, gettone: mio }); return; }
     if (!r || !r.ok) { chiama(onErrore, (r && r.errore) || "server"); return; }
     codice = n; gettone = mio; novita = rinnovo = ora();
-    const batti = setInterval(giro, 500);
-    stop.push(() => clearInterval(batti));
+    stop.push(battito(giro, 500));
     chiama(onCodice, codice);
   }
 
@@ -526,9 +538,11 @@ export function entraStanza({ codice, nome, id, onAperta, onMsg, onFoto, onChius
       if (mollato()) return "mollato";
       if (!r.ok) return r.errore === "stanza-inesistente" ? "inesistente" : r.errore === "troppi-tentativi" ? "troppi-tentativi" : "collegamento";
       if (stato === "entrando") dico("Aspetto chi ha aperto la stanza…");
+      const da = ora(); let detto = false;
       for (r = null; !mollato() && ora() < limite;) {
         await dormi(1200);
         if (mollato()) break;
+        if (stato === "entrando" && !detto && ora() - da > 12000) { detto = true; dico("Chi ha aperto la stanza non risponde ancora: deve tenere la pagina aperta e in primo piano."); }
         r = await chiedi({ azione: "risposta", codice, id, giro });
         if (r.ok && (r.sdp || r.rifiuto)) break;
         r = null;

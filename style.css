@@ -1259,6 +1259,31 @@ textarea {
   align-items: center;
 }
 
+/* «TEST DI DEMO - per sviluppatori», grandissimo sopra il pannello (Simone 27/12).
+   Su due righe da computer; sul telefono, dove manca l'altezza, su una riga sola
+   larga quanto lo schermo (qui sotto, fra gli stili per schermi bassi). */
+.demo-grande {
+  margin: 0 0 16px;
+  font-size: min(13vw, max(14vh, (100vh - 543px) / 1.5));   /* piu' grande che si puo' senza toccare gli angoli in alto */
+  line-height: 1;
+  font-weight: 900;
+  color: var(--gold);
+  text-align: center;
+  white-space: nowrap;
+  text-shadow: 0 .03em 0 #1a0f06, 0 0 .25em rgba(0, 0, 0, .85);
+  pointer-events: none;
+}
+.demo-grande b { font-weight: inherit; }
+.demo-grande i { display: none; }
+.demo-grande span { display: block; font-size: .5em; color: #f6ecd6; }
+
+@media (max-height: 345px) and (orientation: landscape) {      /* telefoni piccolissimi: la firma non deve finire su «Privacy» */
+  #screenMenu .controls-touch { line-height: 1.4 !important; }
+  body #screenMenu .menu-panel h1 { font-size: 20px; margin-bottom: 0; }
+  body #screenMenu .lede { font-size: 11px; margin: 0; }
+  #screenMenu .firma-autore { margin-top: 4px; }
+}
+
 /* Firma dell'autore: FUORI dal pannello, sul tufo della Piazza. Un filo piu'
    grande di prima e con un pelo di contrasto in piu', perche' qui sotto non ha
    il fondo scuro del pannello che l'aiutava a staccare. */
@@ -1342,6 +1367,9 @@ body.con-controller .controls-pad {
     border-radius: 14px;
   }
   /* scritte piu' strette, e lo spazio si recupera dal sottotitolo. */
+  .demo-grande { font-size: min(5.6vw, 13vh); margin-bottom: 6px; }
+  .demo-grande i { display: inline; font-style: normal; }
+  .demo-grande span { display: inline; font-size: 1em; }
   #screenMenu .kicker { font-size: 9.5px; letter-spacing: .14em; margin-bottom: 2px; }
   #screenMenu .kicker-riga + .kicker-riga { margin-top: 1px; }
   #screenMenu .menu-panel h1 { font-size: 26px; margin-bottom: 4px; }

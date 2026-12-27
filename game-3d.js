@@ -17,7 +17,7 @@ const NERBATA_COLPO_A = 0.42;      // frazione del gesto in cui la frusta arriva
 import { T as tr, linguaAttiva, impostaLingua, avviaTraduzione, traduciAlbero } from "./lingua.js";
 import { PUBBLICITA, offriSpot, spotDisponibile, azzeraSpotDelPalio, tastoSpot, spotVisti } from "./pubblicita.js";   // spot facoltativi
 import { apriStanza, entraStanza, elencoStanze } from "./stanza.js";              // Palio con gli amici: il collegamento
-import { apriSceltaStanza, apriSala, mostraSorteggio, mostraTempo, tastiArrivo, avvisoStanza, chiudiSchermateStanza } from "./stanza-ui.js";
+import { apriSceltaStanza, apriSala, mostraSorteggio, mostraTempo, tastiArrivo, avvisoStanza, mostraGuarda, chiudiSchermateStanza } from "./stanza-ui.js";
 import { BIT, scriviFoto, leggiFoto, creaNastro } from "./stanza-foto.js";
 import { costruisciPalazzi } from "./palazzi-lab.js";               // cortina dei palazzi (chat grafica)
 // Attivi di DEFAULT (sostituiscono il vecchio fantino); disattivabili con ?fantino2=0.
@@ -5513,7 +5513,7 @@ function getStaminaRateForHorse(horse, demandSpeed) {
 
 function adjustPlayerSpeed(delta, cavallo) {
   const player = cavallo || getPlayer();
-  if (!player || player.finishTime || (state.mode !== "mossa" && state.mode !== "race")) return;
+  if (!player || player.finishTime || guardaStanza() || (state.mode !== "mossa" && state.mode !== "race")) return;
   if (ospiteStanza()) ordineOspite({ k: "a", d: delta });
   const current = clamp(Math.round(player.speedSetting || 1), PLAYER_SPEED_MIN, ANDATURA_MAX);
   const next = clamp(current + delta, PLAYER_SPEED_MIN, ANDATURA_MAX);
@@ -10760,7 +10760,7 @@ function fiancaForzaCanape(h) {
 }
 function momentoFianca() { return state.stanza && state.stanza.premuto != null ? state.stanza.premuto : state.tGioco || 0; }
 function premiFianca(cavallo) {
-  const p = cavallo || getPlayer(); if (!p || p.finishTime) return;
+  const p = cavallo || getPlayer(); if (!p || p.finishTime || guardaStanza()) return;
   if (ospiteStanza()) { ordineOspite({ k: "f" }); return; }
   const now = performance.now() / 1000;
   if (state.mode === "mossa") {
@@ -13314,6 +13314,7 @@ function sfavoritaTra(a, b) {
 // rivale più vicino (sceglie il lato da solo, così basta un tasto). Se non c'è
 // nessuno accanto, colpisce verso il lato in cui sta sterzando (default destra).
 function playerTouchNerbata(cavallo) {
+  if (guardaStanza()) return;
   if (ospiteStanza()) { ordineOspite({ k: "nt" }); return; }
   const pl = cavallo || state.horses.find((h) => h.player && isHuman(h));
   if (!pl || pl.scosso || pl.caduto) return;
@@ -13344,7 +13345,7 @@ function playerTouchNerbata(cavallo) {
 // forcedTarget (opzionale): bersaglio già scelto (usato dal tasto touch, che mira
 // automaticamente alla contrada più vicina) → salta la ricerca per lato.
 function tiraNerbata(attacker, side, phase, forcedTarget = null) {
-  if (ospiteStanza()) { if (attacker && attacker.player) ordineOspite({ k: "n", s: side }); return false; }
+  if (ospiteStanza()) { if (attacker && attacker.player && !guardaStanza()) ordineOspite({ k: "n", s: side }); return false; }
   if (!puoNerbare(attacker)) return false;
   if ((attacker.nerbataCd || 0) > 0) return false;
   if ((attacker.nerbate ?? NERBATE_MAX) <= 0) return false;
@@ -16806,7 +16807,7 @@ function renderFinalRanking() {
   // In campagna "la tua Contrada" è quella del Capitano (nell'ASSISTI il cavallo-
   // focus è la RIVALE: se vince è una PURGA, non una vittoria tua).
   const cmp = state.campaign;
-  const isMine = winner && (cmp && cmp.active ? winner.id === cmp.contrada.id : !!winner.player);
+  const isMine = winner && (cmp && cmp.active ? winner.id === cmp.contrada.id : !!winner.player && !guardaStanza());
   const isRival = winner && cmp && cmp.active && cmp.rival && winner.id === cmp.rival.id;
   if (winner && banner && flag && wname) {
     // Bandiera ufficiale della contrada vincitrice (immagine vera).
@@ -17783,6 +17784,9 @@ const SUONI_STANZA = { playPalioSound, fadePalioSound, stopSuoniCorsa, playStart
 
 function padroneStanza() { const S = state.stanza; return !!(S && S.ruolo === "padrone" && S.inPista); }
 function ospiteStanza() { const S = state.stanza; return !!(S && S.ruolo === "ospite" && S.inPista); }
+// Entrato a palio già partito (Simone 27/12): questo lo guarda, e alla rivincita corre.
+// `player` è solo il cavallo che la telecamera segue: lo guida sempre qualcun altro.
+function guardaStanza() { const S = state.stanza; return !!(S && S.guarda && S.inPista); }
 
 // Quello che succede qui dentro è la partita: suoni e scritte vanno anche agli amici.
 function inSimulazione(fn) {
@@ -17885,7 +17889,7 @@ function rimettiInSella(h) {
   if (j) j.visible = true;
   if (h.scosso && state.fallenRiders && state.fallenRiders.length) clearFallenRiders();
   h.scosso = false; h.caduto = false; h.cadutoRoll = 0; h.cadutoTimer = 0;
-  if (diGiocatore(h) && !h.staccato) h.autopilot = false;
+  if (diGiocatore(h) && !h.staccato && !guardaStanza()) h.autopilot = false;
 }
 function annunciaRincorsa(rin) {
   state.horses.forEach((h) => {
@@ -17957,6 +17961,7 @@ function apriDaPadrone(numero, nome, scelta) {
   scelta.stato("Apro la stanza…");
   S.rete = apriStanza({
     codice: numero, info: { nome, giocatori: 1, stato: "attesa" },
+    guarda: (id) => state.stanza === S && S.inPista && !postoStanza(id),
     onCodice: (codice) => {
       if (state.stanza !== S) return;
       S.codice = codice;
@@ -18019,7 +18024,7 @@ function mandaSala(fuori) {              // fuori: a lui si dice che in questo p
 }
 function scegliContrada(id, contrada) {
   const S = state.stanza, g = S.giocatori.find((x) => x.id === id);
-  if (!g || S.inPista || S.prep || !CONTRADE.some((c) => c.id === contrada)) return;
+  if (!g || ((S.inPista || S.prep) && (!S.sorte || postoStanza(id))) || !CONTRADE.some((c) => c.id === contrada)) return;   // chi corre no, chi aspetta la rivincita sì
   const presa = S.giocatori.find((x) => x !== g && x.contrada === contrada);   // chi arriva primo la prende
   if (presa && presa.collegato) { if (id !== S.io) S.rete.manda(id, { k: "rifiuto", contrada, nome: presa.nome }); mandaSala(); return; }
   if (presa) presa.contrada = null;
@@ -18043,13 +18048,20 @@ function entraAmico(id, nome) {
   if (S.inPista && corre) {
     const h = cavalloStanza(id);
     if (h) riprendiCavallo(h);
-    S.rete.manda(id, { k: "via", sorte: S.sorte, ripresa: true, fase: state.mode, scossi: state.horses.map((x, i) => (x.scosso ? i : -1)).filter((i) => i >= 0), vittoria: S.vittoria || null });
+    mandaPalioInCorso(id);
     avvisoStanza(`${g.nome} è tornato in sella`, 4);
   } else if (S.prep && corre) {
     S.rete.manda(id, vistaFase(id, true));
     aggiornaFasi();
-  } else mandaSala(id);
+  } else {
+    mandaSala(id);
+    if (S.inPista) { mandaPalioInCorso(id, true); avvisoStanza(`${g.nome} sta guardando: corre alla rivincita`, 5); }
+  }
   cercaAmici();
+}
+function mandaPalioInCorso(id, guarda = false) {      // a chi rientra in sella, o a chi arriva tardi e guarda
+  const S = state.stanza;
+  S.rete.manda(id, { k: "via", sorte: S.sorte, ripresa: true, guarda, fase: state.mode, scossi: state.horses.map((x, i) => (x.scosso ? i : -1)).filter((i) => i >= 0), vittoria: S.vittoria || null });
 }
 function esceAmico(id) {
   const S = state.stanza, g = S.giocatori.find((x) => x.id === id);
@@ -18060,7 +18072,7 @@ function esceAmico(id) {
     S.eco.attese.filter((p) => p.a === mia).forEach((p) => { S.eco.attese.splice(S.eco.attese.indexOf(p), 1); respingiProposta(p); });
     avvisoStanza(`${g.nome} non è più collegato: se torna ritrova il suo posto`, 5);
     aggiornaFasi();
-  } else if (S.inPista) {
+  } else if (S.inPista && postoStanza(id)) {      // chi guardava e basta lascia libero il posto (qui sotto)
     const h = cavalloStanza(id);
     if (h) { staccaCavallo(h); avvisoStanza(`${g.nome} non è più collegato: il cavallo lo porta il computer`, 5); }
   } else {
@@ -18069,15 +18081,16 @@ function esceAmico(id) {
   }
   cercaAmici();
 }
-// Il server si interroga solo quando serve: in sala, nelle fasi prima della mossa (chi
-// arriva tardi aspetta la rivincita), e in corsa solo se manca qualcuno. A sala piena si
-// guarda lo stesso, se no il nono non si sente dire «piena».
+// Il server si interroga solo quando serve: spesso in sala, piano nelle fasi e in corsa (chi
+// arriva tardi guarda il palio e corre alla rivincita: Simone 27/12). A sala piena si guarda
+// lo stesso, se no il nono non si sente dire «piena»; in corsa no, lo dice già l'elenco.
 function cercaAmici() {
   const S = state.stanza;
   const manca = S.sorte && S.sorte.some((q) => q.guida && q.guida !== S.io && !S.giocatori.some((g) => g.id === q.guida && g.collegato));
   const calma = S.prep || S.giocatori.length >= STANZA_POSTI;
-  S.rete.cerca(manca ? 2500 : S.inPista ? 0 : calma ? 4000 : 2000);
-  S.rete.annuncia({ nome: S.giocatori[0].nome, giocatori: S.giocatori.filter((g) => g.collegato).length, stato: S.inPista ? "corsa" : S.prep ? "fasi" : "attesa" });
+  S.rete.cerca(manca ? 2500 : S.inPista ? (S.giocatori.length >= STANZA_POSTI ? 0 : 5000) : calma ? 4000 : 2000);
+  const inCorsa = S.inPista || S.prep;      // a palio in corso chi ha perso la linea tiene il suo posto
+  S.rete.annuncia({ nome: S.giocatori[0].nome, giocatori: S.giocatori.filter((g) => inCorsa || g.collegato).length, stato: S.inPista ? "corsa" : S.prep ? "fasi" : "attesa" });
 }
 
 // ── si parte ─────────────────────────────────────────────────────────────────
@@ -18085,7 +18098,7 @@ function siParteStanza() {
   const S = state.stanza;
   if (!S || S.ruolo !== "padrone" || S.inPista || S.prep) return;
   const dentro = S.giocatori.filter((g) => g.collegato);
-  if (dentro.length < 2 || dentro.some((g) => !g.contrada)) return;
+  if (!dentro.length || dentro.some((g) => !g.contrada)) return;      // si parte anche in uno: gli altri entrano dopo
   const tetto = limitePaliiAttesaMs();
   if (tetto > 0) { avvisoStanza(testoAttesaLimite(tetto), 7); return; }
   segnaPalioIniziato();
@@ -18702,7 +18715,7 @@ function viaStanza() {
   S.coda = []; S.dopo = []; S.simula = false; S.per = null;
   S.seq = S.seq || 0; S.taglio = (S.taglio || 0) + 1; S.ultimaFoto = 0; S.visti = null;
   startMossa(true);
-  S.rete.collegati().forEach(({ id }) => { if (postoStanza(id)) S.rete.manda(id, { k: "via", sorte: S.sorte }); });      // chi aspetta la rivincita resta in sala
+  S.rete.collegati().forEach(({ id }) => S.rete.manda(id, { k: "via", sorte: S.sorte, guarda: !postoStanza(id) }));      // chi aspetta la rivincita guarda
   battitoNascosto(S);
   cercaAmici();
 }
@@ -18915,7 +18928,7 @@ function messaggioDalPadrone(m) {
   if (m.k === "sala") {
     S.giocatori = Array.isArray(m.giocatori) ? m.giocatori : [];
     if (m.codice) S.codice = m.codice;
-    S.messaggio = m.inCorsa ? "C'è un palio in corso: entri alla rivincita." : "";
+    S.messaggio = m.inCorsa ? "Fra poco guardi il palio: intanto scegli la Contrada per la rivincita." : "";
     if (S.inPista || S.sorte) { if (!m.inCorsa || m.fuori) tornaInSala(); }      // a palio in corso è solo entrato qualcun altro
     else if (!S.sala) mostraSala(); else aggiornaSala();
     return;
@@ -18923,8 +18936,8 @@ function messaggioDalPadrone(m) {
   if (m.k === "prep" || m.k === "pv") { riceviFase(m); return; }
   if (m.k === "nota") { if (Object.prototype.hasOwnProperty.call(NOTE_STANZA, m.q)) toastMsg(NOTE_STANZA[m.q]); return; }
   if (m.k === "via") {
-    const sorte = pulisciSorte(m.sorte);
-    if (sorte.length === 10 && sorte.some((q) => q.guida === S.io)) { S.sorte = sorte; entraInPista(m); }
+    const sorte = pulisciSorte(m.sorte), corro = sorte.some((q) => q.guida === S.io);
+    if (sorte.length === 10 && (corro || m.guarda === true)) { S.sorte = sorte; S.guarda = !corro; entraInPista(m); }
   }
 }
 function entraInPista(m) {
@@ -18941,8 +18954,9 @@ function entraInPista(m) {
     h.scosso = false; h.caduto = false; h.cadutoRoll = 0; h.mossaProgress = h.progress; h.mossaLane = h.lane; h.launching = false;
     h.viaN = 1; h._viaVisto = 1; azzeraReazione(h);
   });
-  getPlayer().speedSetting = 2;
+  if (S.guarda) seguiDaFuori(); else { mostraGuarda(null); getPlayer().speedSetting = 2; }
   state.falseStartCount = 0; state.rincorsaWait = 0; state.mortarettoFired = true;   // gli scoppi arrivano dal padrone
+  state.replay = null;                                                               // niente replay di un palio di prima
   preparaScenaMossa();
   showScreen(null);
   setHudVisible(true);
@@ -18954,12 +18968,25 @@ function entraInPista(m) {
   (m.scossi || []).forEach((i) => { const h = state.horses[i]; if (h) senzaFantino(h); });
   if (m.vittoria) { state.mode = "finished"; S.faseVista = 3; mostraVittoriaOspite(m.vittoria); }
 }
+// Chi guarda segue un amico ancora in sella (per primo chi ha aperto la stanza); quando
+// cade si passa a un altro, e finiti gli amici a chi è in testa.
+function seguiDaFuori() {
+  const S = state.stanza, prima = getPlayer();
+  if (prima && !prima.scosso) return;
+  const amici = state.horses.filter((h, i) => S.sorte[i].guida && !h.scosso);
+  const h = amici.find((x) => S.sorte[state.horses.indexOf(x)].guida === "padrone") || amici[0] || getRanking().find((x) => !x.scosso);
+  if (!h) return;
+  if (prima) { prima.player = false; (prima.group.userData.firstPersonHidden || []).forEach((x) => { x.visible = false; }); }      // è a terra
+  h.player = true; h.autopilot = true;
+  mostraGuarda(nomeGuida(h) || h.name);
+}
 function senzaFantino(h) {
   h.scosso = true;
   const j = h.group.userData.jockey; if (j) j.visible = false;
   if (h.player) h.autopilot = true;
 }
 function mostraVittoriaOspite([ordine, tempi]) {
+  mostraGuarda(null);
   state.stanza.ordine = ordine.map((i) => state.horses[i]).filter(Boolean);
   ordine.forEach((i, k) => { const h = state.horses[i]; if (h && tempi[k] != null) h.finishTime = tempi[k]; });
   presentVictory();
@@ -19068,7 +19095,7 @@ function cambiaFaseOspite(T) {
 function aggiornaOspite(dt, time) {
   const S = state.stanza, adesso = performance.now();
   const vero = Math.max(0, (adesso - S.passo) / 1000); S.passo = adesso;   // tempo vero, non quello tagliato del gioco
-  mandaMani(dt);
+  if (!S.guarda) mandaMani(dt);
   const v = S.nastro.avanza(vero);
   if (v && v.testa) { cambiaFaseOspite(v.testa); S.visto = v.t; }
   while (S.eventi.length && ((v && S.eventi[0].t <= v.t) || adesso - S.eventi[0].a > 2500)) {
@@ -19121,6 +19148,7 @@ function aggiornaOspite(dt, time) {
     }
   });
   state.horses.forEach((h, i) => { h.isRincorsa = h.revealed = i === T.rin; });
+  if (S.guarda && !state.victoryShown) seguiDaFuori();
   const io = getPlayer(), M = v.mio;
   if (io && M) {
     io.stamina = M.stamina; io.staminaMax = M.staminaMax; io.effectiveSpeedLevel = M.effettiva; io.nervSmooth = M.nerv; io.nerbate = M.nerbate;
@@ -19137,7 +19165,7 @@ function aggiornaOspite(dt, time) {
   } else {
     sfumaCanapoPosteriore(dt);
     recordReplayFrame(dt);
-    if (state.mode === "race") updateRaceAnnouncements(dt);
+    if (state.mode === "race" && !S.guarda) updateRaceAnnouncements(dt);      // «In testa!» è di chi corre
   }
   state.horses.forEach((h) => placeHorse(h, time));
 }
@@ -19171,6 +19199,7 @@ function tornaInSala() {
   chiudiPannelloAsta();
   if (S.fase) chiudiFase();
   S.inPista = false; S.sorte = null; S.vittoria = null; S.coda = []; S.eventi = [];
+  S.guarda = false; mostraGuarda(null);
   chiudiSchermateStanza(); S.sala = null;
   if (S.ruolo === "padrone") S.giocatori = S.giocatori.filter((g) => g.collegato);
   tastiRisultati(true);
@@ -19182,6 +19211,7 @@ function lasciaStanza(schermateSu = false) {
   const S = state.stanza;
   if (!S || S.resta) return;
   state.stanza = null; state.asta = null;
+  mostraGuarda(null);
   chiudiPannelloAsta();
   if (state.mode === "replayWin") endWinnerReplay();
   spegniFase(S.prep);
