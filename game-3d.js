@@ -14788,6 +14788,7 @@ function updateRaceAnnouncements(dt) {
 // fantino. Probabilità = base(CURVA del fantino) × entità dell'impatto (0..1):
 // curva 5 → base 10%, curva 1 → 90%. Poi il cavallo prosegue SCOSSO, più lento.
 const SCOSSO_MULT = 0.97;         // velocità del cavallo scosso vs col fantino
+const SCOSSO_STAMINA = -10;       // stamina in meno per TUTTI gli scossi, oltre a quella del singolo cavallo (Simone 27/12)
 const RAIL_HIT_MIN = 2.6;         // velocità laterale minima perché sia un "urto"
 const RAIL_HIT_RANGE = 4.2;       // oltre MIN+RANGE l'impatto è massimo (1)
 function fallImpactFromLaneVel(v) { return clamp((Math.abs(v) - RAIL_HIT_MIN) / RAIL_HIT_RANGE, 0, 1); }
@@ -15253,9 +15254,10 @@ function triggerFall(horse, ctx) {
   horse.scosso = true;
   horse.fallCd = 3;
   // Bonus/malus di stamina da SCOSSO (per-cavallo dal roster: es. Remorex +10,
-  // Trattu +16, Zio Frac −15…). Il cavallo scosso corre con più/meno fiato.
-  const sc = horse.scossoStamina || 0;
-  if (sc) { horse.staminaMax = Math.max(5, (horse.staminaMax || 0) + sc); horse.stamina = Math.max(5, (horse.stamina || 0) + sc); }
+  // Trattu +16, Zio Frac −15…), più i 10 in meno che valgono per tutti.
+  const sc = (horse.scossoStamina || 0) + SCOSSO_STAMINA;
+  const fiato = horse.stamina || 0;          // mai sotto 5, ma chi ne ha già meno non ne guadagna cadendo
+  if (sc) { horse.staminaMax = Math.max(5, (horse.staminaMax || 0) + sc); horse.stamina = Math.max(Math.min(5, fiato), fiato + sc); }
   const rider = horse.group && horse.group.userData && horse.group.userData.jockey;
   if (rider && rider.visible) {
     rider.visible = false;                   // il cavallo perde il fantino → SCOSSO
