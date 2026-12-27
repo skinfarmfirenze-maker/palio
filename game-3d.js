@@ -18277,7 +18277,8 @@ function chiudiIngaggi(P) {
     const liberi = P.lista.filter((j) => !P.presi[j.nick]).sort((a, b) => (a.ingaggio || 0) - (b.ingaggio || 0));
     ingaggia(P, q.contrada, liberi.find((j) => !(P.no[q.contrada] || {})[j.nick]) || liberi[0]);
   });
-  S.sorte.filter((q) => !q.guida).forEach((q) => ingaggiaComputer(P, q));
+  // A sorte chi sceglie prima: in fila usciva a ogni rivincita lo stesso ordine di fantini (Simone 27/12).
+  shuffleInPlace(S.sorte.filter((q) => !q.guida)).forEach((q) => ingaggiaComputer(P, q));
   S.sorte.forEach((q) => { q.fantino = fantinoPreso(P, q.contrada); });
 }
 // Il partito del favorito e le proposte delle Contrade del computer, come in campagna.
