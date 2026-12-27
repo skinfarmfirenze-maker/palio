@@ -6542,6 +6542,9 @@ function openModeChooser() {
         c.append(z);
       }
       row.append(c);
+    }
+    // PALIO CON GLI AMICI: per tutti, anche fuori da /creator (Simone 27/12)
+    {
       row.append(col("Palio con gli amici", "Fino a 8, ognuno da casa sua: scegli una stanza da 1 a 8 e corri con chi c'è.", "#8a5a1c", () => {
         const tetto = limitePaliiAttesaMs();
         if (tetto > 0) { toastMsg(testoAttesaLimite(tetto), 5600); return; }
