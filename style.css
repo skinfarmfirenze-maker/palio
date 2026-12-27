@@ -1341,8 +1341,7 @@ body.con-controller .controls-pad {
     padding: 9px 20px 12px;
     border-radius: 14px;
   }
-  /* Due righe sopra il titolo (videogioco ufficiale + approvazione del
-     Consorzio): piu' strette, e lo spazio si recupera dal sottotitolo. */
+  /* scritte piu' strette, e lo spazio si recupera dal sottotitolo. */
   #screenMenu .kicker { font-size: 9.5px; letter-spacing: .14em; margin-bottom: 2px; }
   #screenMenu .kicker-riga + .kicker-riga { margin-top: 1px; }
   #screenMenu .menu-panel h1 { font-size: 26px; margin-bottom: 4px; }
