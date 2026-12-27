@@ -16,7 +16,7 @@ const NERBATA_COLPO_A = 0.42;      // frazione del gesto in cui la frusta arriva
 // di estrazione e tratta) che la coprirebbero dentro quelle funzioni.
 import { T as tr, linguaAttiva, impostaLingua, avviaTraduzione, traduciAlbero } from "./lingua.js";
 import { PUBBLICITA, offriSpot, spotDisponibile, azzeraSpotDelPalio, tastoSpot, spotVisti } from "./pubblicita.js";   // spot facoltativi
-import { apriStanza, entraStanza } from "./stanza.js";              // Palio con gli amici: il collegamento
+import { apriStanza, entraStanza, elencoStanze } from "./stanza.js";              // Palio con gli amici: il collegamento
 import { apriSceltaStanza, apriSala, mostraSorteggio, mostraTempo, tastiArrivo, avvisoStanza, chiudiSchermateStanza } from "./stanza-ui.js";
 import { BIT, scriviFoto, leggiFoto, creaNastro } from "./stanza-foto.js";
 import { costruisciPalazzi } from "./palazzi-lab.js";               // cortina dei palazzi (chat grafica)
@@ -6542,7 +6542,7 @@ function openModeChooser() {
         c.append(z);
       }
       row.append(c);
-      row.append(col("Palio con gli amici", "Fino a 8, ognuno da casa sua: uno apre la stanza, gli altri entrano con il codice.", "#8a5a1c", () => {
+      row.append(col("Palio con gli amici", "Fino a 8, ognuno da casa sua: scegli una stanza da 1 a 8 e corri con chi c'è.", "#8a5a1c", () => {
         const tetto = limitePaliiAttesaMs();
         if (tetto > 0) { toastMsg(testoAttesaLimite(tetto), 5600); return; }
         closeCampaignOverlay(); apriPalioConAmici();
@@ -17910,8 +17910,8 @@ function riprendiCavallo(h) {
 // ── la stanza: aprirla, entrarci, scegliere la Contrada ──────────────────────
 const contradeSala = () => CONTRADE.map((c) => ({ id: c.id, name: c.name, colors: c.colors, bandiera: BANDIERE[c.id] }));
 const MOTIVI_STANZA = {
-  "inesistente": "Questo codice non c'è: ricontrollalo con chi ha aperto la stanza.",
-  "nessuna-risposta": "Nessuna risposta: chi ha aperto la stanza deve tenere la pagina davanti.",
+  "inesistente": "La stanza si è appena liberata: toccala ancora per aprirla.",
+  "nessuna-risposta": "La stanza non risponde: scegline un'altra, o riprova fra un paio di minuti.",
   "collegamento": "Non riesco a collegarmi. Prova con un'altra rete (meglio il Wi-Fi di casa).",
   "padrone-uscito": "Chi ha aperto la stanza è uscito: il palio finisce qui.",
   "piena": "La stanza è già piena: massimo 8 giocatori.",
@@ -17920,7 +17920,7 @@ const MOTIVI_STANZA = {
   "troppi-tentativi": "Troppi tentativi: aspetta qualche minuto e riprova.",
   "webrtc": "Questo browser non riesce a collegarsi agli altri: prova con Chrome o Safari aggiornati.",
   "rete": "Manca la rete: controlla la connessione e riprova.",
-  "stanza-scaduta": "La stanza è scaduta: aprine una nuova.",
+  "stanza-scaduta": "La stanza si è liberata: aprine un'altra.",
 };
 function testoMotivo(m) { return MOTIVI_STANZA[m] || "La stanza non si apre adesso: riprova fra poco."; }
 
@@ -17929,11 +17929,15 @@ function apriPalioConAmici() {
   const acc = getAccount();
   const scelta = apriSceltaStanza({
     nome: (acc && acc.nome) || "",
-    onApri: (nome) => apriDaPadrone(nome, scelta),
-    onEntra: (codice, nome) => entraDaOspite(codice, nome, scelta),
+    leggi: elencoStanze, ultima: stanzaUltima(),
+    onApri: (numero, nome) => apriDaPadrone(numero, nome, scelta),
+    onEntra: (numero, nome) => entraDaOspite(numero, nome, scelta),
     onIndietro: () => { if (state.stanza) lasciaStanza(); openModeChooser(); },
   });
 }
+// L'ultima stanza dove sei entrato: chi ricarica la pagina a palio in corso ci può rientrare.
+const CHIAVE_ULTIMA_STANZA = "palio.stanzaUltima";
+function stanzaUltima() { try { return sessionStorage.getItem(CHIAVE_ULTIMA_STANZA) || ""; } catch (e) { return ""; } }
 function nuovaStanza(ruolo) {
   ensureAudio();
   const S = { ruolo, io: ruolo === "padrone" ? "padrone" : null, rete: null, giocatori: [], sorte: null, inPista: false,
@@ -17942,13 +17946,14 @@ function nuovaStanza(ruolo) {
   tieniSveglio(S);
   return S;
 }
-function apriDaPadrone(nome, scelta) {
+function apriDaPadrone(numero, nome, scelta) {
   if (state.stanza) lasciaStanza(true);
   const S = nuovaStanza("padrone");
   S.giocatori = [{ id: "padrone", nome, contrada: null, padrone: true, collegato: true }];
   S.contrade = {};
   scelta.stato("Apro la stanza…");
   S.rete = apriStanza({
+    codice: numero, info: { nome, giocatori: 1, stato: "attesa" },
     onCodice: (codice) => {
       if (state.stanza !== S) return;
       S.codice = codice;
@@ -17960,7 +17965,11 @@ function apriDaPadrone(nome, scelta) {
     onVeloce: (id, buf) => { if (state.stanza === S) comandiVeloci(id, buf); },
     onErrore: (e) => {
       if (state.stanza !== S) return;
-      if (S.codice) { if (e === "stanza-scaduta") avvisoStanza(testoMotivo(e), 8); return; }
+      if (S.codice) {
+        if (e === "stanza-scaduta") { if (!S.inPista && !S.prep) openMenuScreen(); avvisoStanza(testoMotivo(e), 8); }
+        return;
+      }
+      if (e === "occupata") { entraDaOspite(numero, nome, scelta); return; }      // l'ha aperta un altro un attimo prima: si entra
       lasciaStanza(true); scelta.errore(testoMotivo(e));
     },
   });
@@ -17972,7 +17981,7 @@ function entraDaOspite(codice, nome, scelta) {
   scelta.stato("Mi collego…");
   S.rete = entraStanza({
     codice, nome,
-    onAperta: () => { if (state.stanza === S) { S.io = S.rete.id; if (!S.sala && !S.inPista) { scelta.chiudi(); mostraSala(); } } },
+    onAperta: () => { if (state.stanza === S) { try { sessionStorage.setItem(CHIAVE_ULTIMA_STANZA, String(codice)); } catch (e) { /* pazienza */ } S.io = S.rete.id; if (!S.sala && !S.inPista) { scelta.chiudi(); mostraSala(); } } },
     onMsg: (m) => { if (state.stanza === S) messaggioDalPadrone(m); },
     onFoto: (buf) => { if (state.stanza !== S || !S.inPista) return; const f = leggiFoto(buf); segnaRisposta(f); S.nastro.aggiungi(f); },
     onStato: (t) => { if (state.stanza !== S) return; if (S.sala || S.inPista || S.fase) avvisoStanza(t, 6); else scelta.stato(t); },
@@ -18065,6 +18074,7 @@ function cercaAmici() {
   const manca = S.sorte && S.sorte.some((q) => q.guida && q.guida !== S.io && !S.giocatori.some((g) => g.id === q.guida && g.collegato));
   const calma = S.prep || S.giocatori.length >= STANZA_POSTI;
   S.rete.cerca(manca ? 2500 : S.inPista ? 0 : calma ? 4000 : 2000);
+  S.rete.annuncia({ nome: S.giocatori[0].nome, giocatori: S.giocatori.filter((g) => g.collegato).length, stato: S.inPista ? "corsa" : S.prep ? "fasi" : "attesa" });
 }
 
 // ── si parte ─────────────────────────────────────────────────────────────────

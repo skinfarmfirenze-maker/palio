@@ -18,10 +18,13 @@
 // MOTIVI di onChiusa (ospite): "inesistente", "nessuna-risposta", "collegamento",
 //   "padrone-uscito", "io", e in piu' "piena" (gia' 7 ospiti), "espulso" (mandato
 //   via dal padrone), "doppio" (stessa stanza riaperta altrove con lo stesso id),
-//   "troppi-tentativi" (troppi codici sbagliati).
-// CODICI di onErrore (padrone): "webrtc" (browser che non puo'), "rete",
-//   "troppi-tentativi", "no-store", "server" = la stanza non si e' aperta;
-//   "stanza-scaduta" = 3 ore senza nessuno: serve un codice nuovo.
+//   "troppi-tentativi" (troppe prove di fila).
+// CODICI di onErrore (padrone): "occupata" (un altro ha appena aperto quella stanza),
+//   "webrtc" (browser che non puo'), "rete", "troppi-tentativi", "no-store", "server"
+//   = la stanza non si e' aperta; "stanza-scaduta" = mezz'ora senza nessuno, o la
+//   stanza l'ha presa un altro mentre noi eravamo senza rete.
+//
+// Le stanze sono otto, da 1 a 8, uguali per tutti (Simone 27/12): `codice` e' il numero.
 // ══════════════════════════════════════════════════════════════════════════════
 
 const API = "/api/stanza";
@@ -40,7 +43,8 @@ const FILA_ORDINI = 4 * 1024 * 1024;
 const PEZZO = 16000;              // caratteri per pezzo: sotto i 64 KB anche con gli accenti
 const LUNGO_MAX = 2 * 1024 * 1024;
 const LENTO = 5000;               // passo delle richieste quando non succede niente
-const TRE_ORE = 3 * 60 * 60 * 1000;
+const DA_SOLO = 30 * 60 * 1000;    // le stanze sono otto per tutti: una aperta senza nessuno si libera
+const RINNOVO = 40000;            // sul server la stanza dura 2 minuti: si rinnova ben prima
 
 const ora = () => performance.now();
 const dormi = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -55,7 +59,21 @@ function casuale(n) {
   crypto.getRandomValues(b);
   return Array.from(b, (x) => L[x % L.length]).join("");
 }
-const pulisciCodice = (c) => String(c || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4);
+const pulisciCodice = (c) => (/^[1-8]$/.test(String(c)) ? String(c) : "");
+function nuovoGettone() {
+  const b = new Uint8Array(24);
+  crypto.getRandomValues(b);
+  return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+}
+// Chi c'e' nelle otto stanze: [{ n, stato, nome, giocatori }], o null se il server non risponde.
+export async function elencoStanze() {
+  const stop = typeof AbortController === "undefined" ? null : new AbortController();
+  const t = setTimeout(() => stop && stop.abort(), 6000);
+  try {
+    const j = await (await fetch(API, { cache: "no-store", signal: stop ? stop.signal : undefined })).json();
+    return j && j.ok && Array.isArray(j.stanze) ? j.stanze : null;
+  } catch (e) { return null; } finally { clearTimeout(t); }
+}
 
 // Una domanda al server. Torna sempre un oggetto: se la rete manca, errore "rete".
 async function chiedi(corpo) {
@@ -177,12 +195,13 @@ function creaFilo(ev) {
 // pagina o perde la linea a corsa iniziata non potrebbe mai rientrare. Chi e'
 // nuovo in quel momento resta fuori finche' non si torna a cercare.
 // ══════════════════════════════════════════════════════════════════════════════
-export function apriStanza({ onCodice, onEntra, onEsce, onMsg, onVeloce, onErrore } = {}) {
+export function apriStanza({ codice: numero, info, onCodice, onEntra, onEsce, onMsg, onVeloce, onErrore } = {}) {
   const ospiti = new Map();      // id → { id, nome, filo, pag, dentro, visto, nascosto, ping, perso }
   const prove = new Set();       // fili non ancora aperti
   const stop = [];               // cosa smontare alla chiusura
   let codice = null, gettone = null, chiusa = false;
   let passo = 2000, novita = ora(), ultimaRichiesta = -1e9, rinnovo = 0, chiedendo = false, assente = 0;
+  let annuncio = info || null, daDire = false;   // cosa si legge nell'elenco delle stanze
   let sospese = [];              // offerte di gente nuova arrivate con cerca(0)
   let rinviate = [];             // offerte arrivate con gia' MAX_PROVE connessioni in prova
   // In fila una sola offerta per persona, la piu' recente; chi e' gia' stato dentro passa davanti.
@@ -282,15 +301,16 @@ export function apriStanza({ onCodice, onEntra, onEsce, onMsg, onVeloce, onError
     let p = passo;
     const quieto = ora() - novita;
     if (p && quieto > 600000) p = Math.max(p, LENTO);
-    if (p && quieto > TRE_ORE) p = 0;      // non si consuma il server per niente
     for (const g of persi()) { const q = ora() - g.perso < 60000 ? 2000 : LENTO; p = p ? Math.min(p, q) : q; }
-    // Con cerca(0) la stanza va comunque tenuta viva sul server: una richiesta all'ora.
-    return p || 3600000;
+    // Con cerca(0) la stanza va comunque tenuta viva sul server, se no la apre un altro.
+    if (daDire) return 1000;
+    return p ? Math.min(p, RINNOVO) : RINNOVO;
   }
   async function guarda() {
     chiedendo = true; ultimaRichiesta = ora();
-    const rinnova = !rinnovo || ora() - rinnovo > 600000;
-    const r = await chiedi({ azione: "ritira", codice, gettone, rinnova });
+    const rinnova = !rinnovo || ora() - rinnovo > RINNOVO - 5000;
+    const dico = daDire || rinnova ? annuncio : null; daDire = false;
+    const r = await chiedi({ azione: "ritira", codice, gettone, rinnova, info: dico || undefined });
     chiedendo = false;
     if (chiusa) return;
     if (r.ok) {
@@ -304,10 +324,14 @@ export function apriStanza({ onCodice, onEntra, onEsce, onMsg, onVeloce, onError
       }
       sospese = sospese.slice(-10);
     } else if (r.errore === "stanza-inesistente" || r.errore === "non-autorizzato") {
-      // Tre volte di fila: non e' Redis distratto, la stanza sul server non c'e' piu'.
-      // Chi e' gia' collegato resta collegato.
+      // La stanza sul server non c'e' piu' (siamo rimasti senza rete piu' di 2 minuti): se e'
+      // ancora libera la riprendiamo. Se intanto l'ha aperta un altro, chi e' gia' collegato
+      // con noi resta collegato, ma nuovi non ne entrano.
       assente += 1;
-      if (assente === 3) { const soli = !contaDentro(); gettone = null; if (soli) chiama(onErrore, "stanza-scaduta"); }
+      const q = await chiedi({ azione: "apri", codice, gettone, info: annuncio || undefined });
+      if (chiusa) { if (q.ok) lascia(); return; }
+      if (q.ok) { assente = 0; rinnovo = ora(); return; }
+      if (q.errore === "occupata" && assente > 1) { const soli = !contaDentro(); gettone = null; if (soli) chiama(onErrore, "stanza-scaduta"); }
     }
   }
 
@@ -327,22 +351,33 @@ export function apriStanza({ onCodice, onEntra, onEsce, onMsg, onVeloce, onError
       while (rinviate.length && prove.size < MAX_PROVE) accogli(rinviate.shift().o);
     }
     if (!gettone || chiedendo) return;
-    if (t - novita > TRE_ORE && !contaDentro()) { gettone = null; chiama(onErrore, "stanza-scaduta"); return; }   // dimenticata aperta
+    if (t - novita > DA_SOLO && !contaDentro()) { lascia(); chiama(onErrore, "stanza-scaduta"); return; }   // dimenticata aperta
     const p = passoAdesso();
     if (t - ultimaRichiesta >= p - 60) guarda();
+  }
+
+  // La stanza torna libera per tutti.
+  function lascia() {
+    if (!codice || !gettone) return;
+    const corpo = JSON.stringify({ azione: "chiudi", codice, gettone });
+    gettone = null;
+    try {   // sendBeacon parte anche se la pagina si sta chiudendo
+      if (!navigator.sendBeacon || !navigator.sendBeacon(API, new Blob([corpo], { type: "application/json" }))) chiedi(JSON.parse(corpo));
+    } catch (e) { /* scadra' da sola */ }
   }
 
   async function apri() {
     if (typeof RTCPeerConnection === "undefined") { await dormi(0); if (!chiusa) chiama(onErrore, "webrtc"); return; }
     let r = null;
+    const n = pulisciCodice(numero), mio = nuovoGettone();
     for (let i = 0; i < 3 && !chiusa; i += 1) {
       if (i) await dormi(1000);
-      r = await chiedi({ azione: "apri" });
-      if (r.ok || r.errore === "troppi-tentativi" || r.errore === "no-store") break;
+      r = await chiedi({ azione: "apri", codice: n, gettone: mio, info: annuncio || undefined });
+      if (r.ok || r.errore === "occupata" || r.errore === "troppi-tentativi" || r.errore === "no-store") break;
     }
-    if (chiusa) { if (r && r.ok) chiedi({ azione: "chiudi", codice: r.codice, gettone: r.gettone }); return; }
-    if (!r || !r.ok || !r.codice) { chiama(onErrore, (r && r.errore) || "server"); return; }
-    codice = r.codice; gettone = r.gettone; novita = rinnovo = ora();
+    if (chiusa) { if (r && r.ok) chiedi({ azione: "chiudi", codice: n, gettone: mio }); return; }
+    if (!r || !r.ok) { chiama(onErrore, (r && r.errore) || "server"); return; }
+    codice = n; gettone = mio; novita = rinnovo = ora();
     const batti = setInterval(giro, 500);
     stop.push(() => clearInterval(batti));
     chiama(onCodice, codice);
@@ -355,13 +390,7 @@ export function apriStanza({ onCodice, onEntra, onEsce, onMsg, onVeloce, onError
     for (const g of ospiti.values()) if (g.filo) g.filo.saluta({ t: "ciao" });
     for (const f of prove) f.chiudi();
     prove.clear(); ospiti.clear(); sospese = []; rinviate = [];
-    if (codice && gettone) {
-      const corpo = JSON.stringify({ azione: "chiudi", codice, gettone });
-      gettone = null;
-      try {   // sendBeacon parte anche se la pagina si sta chiudendo
-        if (!navigator.sendBeacon || !navigator.sendBeacon(API, new Blob([corpo], { type: "application/json" }))) chiedi(JSON.parse(corpo));
-      } catch (e) { /* scadra' da sola */ }
-    }
+    lascia();
   }
   if (typeof window !== "undefined") stop.push(ascolta(window, "pagehide", chiudi));
   apri();
@@ -384,6 +413,8 @@ export function apriStanza({ onCodice, onEntra, onEsce, onMsg, onVeloce, onError
       novita = ora();
       if (passo) { for (const s of sospese) if (ora() - s.t < 35000) accogli(s.o); sospese = []; }
     },
+    // Quello che gli altri leggono nell'elenco: { nome, giocatori, stato }. Parte alla prossima domanda.
+    annuncia(dati) { if (JSON.stringify(dati) !== JSON.stringify(annuncio)) { annuncio = dati; daDire = true; } },
     collegati: () => [...ospiti.values()].filter((g) => g.dentro).map((g) => ({ id: g.id, nome: g.nome, ping: g.ping })),
     chiudi,
   };
@@ -519,7 +550,7 @@ export function entraStanza({ codice, nome, id, onAperta, onMsg, onFoto, onChius
     await dormi(0);              // prima il gioco riceve l'oggetto, poi cominciano gli avvisi
     if (stato === "chiusa") return;
     if (typeof RTCPeerConnection === "undefined") { fine("collegamento"); return; }
-    if (codice.length !== 4) { fine("inesistente"); return; }
+    if (!codice) { fine("inesistente"); return; }
     dico("Cerco la stanza…");
     let e = await tenta(ora() + 45000);
     if (e === "collegamento" && stato === "entrando") e = await tenta(ora() + 20000);   // una seconda possibilita'

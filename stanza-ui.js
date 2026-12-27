@@ -46,21 +46,29 @@ const STILE = `
 .stz-band img{display:block;width:100%;height:100%;object-fit:cover;pointer-events:none}
 .stz-band i{position:absolute;top:0;bottom:0;width:34%}
 
-/* ── Scelta: apri o entra ── */
+/* ── Scelta della stanza ── */
 #stanzaOverlay .stz-nome{display:flex;align-items:center;justify-content:center;gap:12px;margin:0 0 18px;font-size:16px;color:#e6dbc6}
 #stanzaOverlay input{border-radius:12px;border:1px solid rgba(240,203,53,.4);background:rgba(0,0,0,.35);color:#fff;text-align:center;
   height:48px;padding:0 12px;font-size:19px;min-width:0;user-select:text;-webkit-user-select:text}
 #stanzaOverlay input:focus{outline:2px solid #f0cb35;outline-offset:1px}
 #stanzaOverlay input::placeholder{color:rgba(243,233,214,.32)}
 #stanzaOverlay .stz-nome input{width:240px}
-#stanzaOverlay .stz-strade{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-#stanzaOverlay .stz-strada{display:flex;flex-direction:column;gap:12px;justify-content:space-between;
-  background:rgba(255,246,225,.05);border:1px solid rgba(255,255,255,.1);border-radius:14px;padding:18px}
-#stanzaOverlay .stz-strada p{margin:0;font-size:16px;line-height:1.4;color:#e6dbc6;text-wrap:balance}
-#stanzaOverlay .stz-strada .cmp-btn{width:100%;padding:10px 8px}
-#stanzaOverlay .stz-riga-codice{display:flex;gap:10px}
-#stanzaOverlay .stz-riga-codice input{flex:1 1 0;width:0;font-size:24px;font-weight:800;letter-spacing:.24em;text-indent:.24em;text-transform:uppercase;padding:0 4px}
-#stanzaOverlay .stz-riga-codice .cmp-btn{width:auto;flex:0 0 auto;padding:10px 22px}
+#stanzaOverlay .stz-invito{margin:0 0 14px;font-size:16px;line-height:1.4;color:#e6dbc6;text-wrap:balance}
+#stanzaOverlay .stz-stanze{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;padding:2px}
+#stanzaOverlay .stz-stanza{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-width:0;min-height:104px;padding:10px 6px;cursor:pointer;
+  border-radius:14px;border:2px solid rgba(255,255,255,.12);background:rgba(255,246,225,.05);color:#f3e9d6}
+#stanzaOverlay .stz-stanza b{font-size:38px;line-height:1.05;font-weight:800;color:#f7edd6}
+#stanzaOverlay .stz-stanza span,#stanzaOverlay .stz-stanza small{display:block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.3}
+#stanzaOverlay .stz-stanza span{font-size:15px;font-weight:700}
+#stanzaOverlay .stz-stanza small{font-size:13px;color:#d8ccae}
+#stanzaOverlay .stz-stanza small:empty{display:none}
+#stanzaOverlay .stz-stanza.aperta{border-color:#5bbf6a;background:rgba(91,191,106,.16)}
+#stanzaOverlay .stz-stanza.aperta span{color:#9be3a5}
+#stanzaOverlay .stz-stanza.corsa b,#stanzaOverlay .stz-stanza.piena b{color:rgba(243,233,214,.55)}
+#stanzaOverlay .stz-stanza.corsa span,#stanzaOverlay .stz-stanza.piena span{color:#ffb09a}
+#stanzaOverlay .stz-stanza.scelta{border-color:#f0cb35;background:rgba(240,203,53,.16)}
+#stanzaOverlay .stz-stanza:disabled{cursor:default;filter:none}
+#stanzaOverlay .stz-stanza:disabled:not(.scelta){opacity:.5}
 #stanzaOverlay .stz-piede{display:flex;align-items:center;gap:14px;margin-top:18px}
 #stanzaOverlay .stz-detto{flex:1 1 0;min-width:0;font-size:15px;line-height:1.35;color:#e6dbc6;text-align:center;overflow-wrap:anywhere}
 #stanzaOverlay .stz-detto.errore{color:#ffb09a;font-weight:700}
@@ -140,8 +148,12 @@ const STILE = `
   #stanzaOverlay .stz-secondo{font-size:14px;padding:8px 16px}
   #stanzaOverlay .stz-nome{margin-bottom:10px;font-size:14px}
   #stanzaOverlay input{height:44px;font-size:17px}
-  #stanzaOverlay .stz-strada{padding:12px;gap:9px}
-  #stanzaOverlay .stz-strada p{font-size:14px}
+  #stanzaOverlay .stz-invito{font-size:13px;margin-bottom:8px}
+  #stanzaOverlay .stz-stanze{gap:7px}
+  #stanzaOverlay .stz-stanza{min-height:70px;padding:5px 4px;gap:0;border-radius:11px}
+  #stanzaOverlay .stz-stanza b{font-size:26px}
+  #stanzaOverlay .stz-stanza span{font-size:13px}
+  #stanzaOverlay .stz-stanza small{font-size:11.5px}
   #stanzaOverlay .stz-piede{margin-top:8px;gap:10px}
   #stanzaOverlay .stz-detto{font-size:13px}
   #stanzaOverlay .stz-sala{grid-template-columns:236px 1fr;gap:12px}
@@ -183,7 +195,8 @@ const STILE = `
   #stanzaOverlay .stz-panel{padding:16px 14px;border-radius:14px}
   #stanzaOverlay .cmp-title{font-size:24px;margin-bottom:12px}
   #stanzaOverlay .stz-nome input{flex:1 1 0;width:0}
-  #stanzaOverlay .stz-strade{grid-template-columns:1fr;gap:12px}
+  #stanzaOverlay .stz-stanze{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+  #stanzaOverlay .stz-stanza{min-height:82px}
   #stanzaOverlay .stz-sala{grid-template-columns:minmax(0,1fr);gap:12px}
   #stanzaOverlay .stz-codice b{font-size:52px}
   #stanzaOverlay .stz-nota{margin-top:7px}
@@ -378,90 +391,98 @@ function apriSchermata(classe) {
   return s;
 }
 
-// ── 1. APRI O ENTRA ──────────────────────────────────────────────────────────
+// ── 1. LE OTTO STANZE ────────────────────────────────────────────────────────
+// Uguali per tutti (Simone 27/12): chi ne tocca una libera la apre, chi ne tocca una aperta ci entra.
 // Le sigle d'errore di stanza.js e api/stanza.js, in parole. Un testo gia' scritto passa com'e'.
 const ERRORI = {
-  "stanza-inesistente": "Non c'è nessuna stanza con questo codice. Ricontrollalo.",
-  "inesistente": "Non c'è nessuna stanza con questo codice. Ricontrollalo.",
-  "nessuna-risposta": "La stanza non risponde. Chi l'ha aperta deve tenere la pagina in primo piano.",
+  "stanza-inesistente": "La stanza si è appena liberata: toccala ancora per aprirla.",
+  "inesistente": "La stanza si è appena liberata: toccala ancora per aprirla.",
+  "nessuna-risposta": "La stanza non risponde: scegline un'altra, o riprova fra un paio di minuti.",
   "collegamento": "Collegamento non riuscito. Riprova, o cambia rete.",
   "padrone-uscito": "La stanza è stata chiusa.",
-  "stanza-scaduta": "La stanza è scaduta: aprine un'altra.",
+  "stanza-scaduta": "La stanza si è liberata: aprine un'altra.",
   "troppi-tentativi": "Troppi tentativi: aspetta qualche minuto e riprova.",
   "rete": "Internet non risponde. Controlla la connessione e riprova.",
   "server": "Il server non risponde. Riprova fra poco.",
   "no-store": "Il server non risponde. Riprova fra poco.",
   "webrtc": "Questo browser non riesce a collegarsi agli amici. Provane un altro.",
 };
-export function apriSceltaStanza({ nome = "", onApri, onEntra, onIndietro } = {}) {
+const RILEGGI_MS = 3000;         // ogni quanto si guarda chi c'e' nelle stanze
+export function apriSceltaStanza({ nome = "", ultima = "", leggi, onApri, onEntra, onIndietro } = {}) {
   const s = apriSchermata("scelta");
-  let occupata = false;
+  let occupata = false, scelta = 0, leggendo = false, avvisoVivo = false, senzaRete = false;
+  let stanze = null;                                        // null = ancora non si sa
   s.testa.append(el("p", "cmp-kicker", "Da 2 a 8, ognuno da casa sua"), el("div", "cmp-title", "Palio con gli amici"));
 
-  const invioNome = () => { if (codice.value) entra(); else campoNome.blur(); };
-  const campoNome = campo({ maxlength: "16", enterkeyhint: "done", autocapitalize: "words", placeholder: "Come ti chiami" }, invioNome);
+  const campoNome = campo({ maxlength: "16", enterkeyhint: "done", autocapitalize: "words", placeholder: "Come ti chiami" }, () => campoNome.blur());
   campoNome.value = pulisciNome(nome);
   const rigaNome = el("label", "stz-nome", "Il tuo nome");
   rigaNome.appendChild(campoNome);
 
-  const apri = () => {
-    if (occupata || !s.aperta) return;
-    const n = nomeOk(); if (!n) return;
-    attendi("Apro la stanza…");
-    chiama(onApri, n);
-  };
-  const entra = () => {
-    if (occupata || !s.aperta) return;
-    const c = codice.value;
-    if (c.length !== 4) { dici("Il codice è di 4 lettere.", true); codice.focus(); return; }
-    const n = nomeOk(); if (!n) return;
-    codice.blur();   // giu' la tastiera del telefono
-    attendi(`Cerco la stanza ${c}…`);
-    chiama(onEntra, c, n);
-  };
-  const nomeOk = () => {
-    const n = pulisciNome(campoNome.value);
-    if (!n) { dici("Scrivi prima il tuo nome.", true); campoNome.focus(); }
-    return n;
-  };
-
-  const strade = el("div", "stz-strade");
-  const una = el("div", "stz-strada"), due = el("div", "stz-strada");
-  const bApri = tasto("cmp-btn", "Apri una stanza", apri);
-  una.append(el("p", "", "Avrai un codice da dare ai tuoi amici."), bApri);
-  const codice = campo({ enterkeyhint: "go", autocapitalize: "characters", placeholder: "ABCD", "aria-label": "Codice della stanza" }, entra);
-  codice.addEventListener("input", () => {
-    // Maiuscole da sole; via spazi e segni, anche se il codice e' incollato.
-    const v = codice.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4);
-    if (v !== codice.value) codice.value = v;
-    accendi();
-  });
-  const bEntra = tasto("cmp-btn verde", "Entra", entra);
-  const riga = el("div", "stz-riga-codice"); riga.append(codice, bEntra);
-  due.append(el("p", "", "Entra con il codice che ti hanno dato."), riga);
-  strade.append(una, due);
-  s.corpo.append(rigaNome, strade);
+  const griglia = el("div", "stz-stanze"), tessere = [];
+  for (let n = 1; n <= 8; n += 1) {
+    const b = tasto("stz-stanza", null, () => tocca(n)), sopra = el("span"), sotto = el("small");
+    b.append(el("b", "", String(n)), sopra, sotto);
+    tessere.push({ n, b, sopra, sotto });
+    griglia.appendChild(b);
+  }
+  s.corpo.append(rigaNome, el("p", "stz-invito", "Tocca una stanza: se è libera la apri tu, se c'è già qualcuno ci corri insieme."), griglia);
 
   const detto = el("div", "stz-detto"); detto.setAttribute("role", "status");
   const indietro = tasto("stz-secondo", "‹ Indietro", () => { if (!s.aperta) return; s.chiudi(); chiama(onIndietro); });
   const pari = el("span", "stz-secondo stz-pari", "‹ Indietro"); pari.setAttribute("aria-hidden", "true");   // tiene il testo al centro
   s.piede.append(indietro, detto, pari);
 
-  // "Entra" si accende quando c'e' un codice: senza, INVIO apre una stanza.
-  function accendi() {
-    bApri.disabled = occupata;
-    bEntra.disabled = occupata || !codice.value;
-    campoNome.disabled = codice.disabled = occupata;
+  const stanza = (n) => (stanze || []).find((x) => x && Number(x.n) === n) || { n, stato: stanze ? "libera" : "" };
+  const inCorso = (x) => x.stato === "corsa" || x.stato === "fasi";
+  const piena = (x) => x.stato !== "libera" && Number(x.giocatori) >= POSTI;
+  const eraMia = (x) => inCorso(x) && String(x.n) === String(ultima);        // ci stava correndo: puo' rientrare
+  function tocca(n) {
+    if (occupata || !s.aperta) return;
+    const x = stanza(n), chi = pulisciNome(campoNome.value);
+    if (!chi) { dici("Scrivi prima il tuo nome.", true); campoNome.focus(); return; }
+    if (!eraMia(x)) {
+      if (x.stato === "corsa") { dici(`Nella stanza ${n} c'è un palio in corso: scegline un'altra o aspetta che finisca.`, true); return; }
+      if (piena(x)) { dici(`La stanza ${n} è piena: scegline un'altra.`, true); return; }
+    }
+    campoNome.blur();   // giu' la tastiera del telefono
+    scelta = n;
+    const libera = x.stato === "libera" || !x.stato;       // se non si sa si prova ad aprirla: se e' presa si entra
+    attendi(libera ? "Apro la stanza…" : "Mi collego…");
+    chiama(libera ? onApri : onEntra, String(n), chi);
   }
-  function dici(testo, errore) { scrivi(detto, testo); detto.classList.toggle("errore", !!errore); }
-  function attendi(testo) { occupata = true; accendi(); dici(testo, false); }
-  accendi();
+  function disegna() {
+    tessere.forEach(({ n, b, sopra, sotto }) => {
+      const x = stanza(n), corsa = inCorso(x) && !eraMia(x), tutta = !inCorso(x) && piena(x);
+      const aperta = !corsa && !tutta && !!x.stato && x.stato !== "libera", chi = x.stato && x.stato !== "libera" ? pulisciNome(x.nome) || "Amico" : "";
+      b.classList.toggle("aperta", aperta); b.classList.toggle("corsa", corsa); b.classList.toggle("piena", tutta);
+      b.classList.toggle("scelta", occupata && scelta === n);
+      b.disabled = occupata;
+      scrivi(sopra, !x.stato ? "…" : x.stato === "libera" ? "Libera" : eraMia(x) ? "Rientra" : corsa ? "Palio in corso" : tutta ? "Piena" : chi);
+      scrivi(sotto, x.stato && x.stato !== "libera" ? `${Math.max(1, Math.min(POSTI, Number(x.giocatori) || 1))} su ${POSTI}` : "");
+    });
+    campoNome.disabled = occupata;
+  }
+  function dici(testo, errore) { avvisoVivo = !!testo; senzaRete = false; scrivi(detto, testo); detto.classList.toggle("errore", !!errore); }
+  function attendi(testo) { occupata = true; disegna(); dici(testo, false); }
+  async function rileggi() {
+    if (leggendo || occupata || !s.aperta || document.hidden || typeof leggi !== "function") return;
+    leggendo = true;
+    let v = null;
+    try { v = await leggi(); } catch (e) { v = null; }
+    leggendo = false;
+    if (!s.aperta || occupata) return;
+    if (Array.isArray(v)) { stanze = v; disegna(); if (senzaRete) { senzaRete = false; dici("", false); } }
+    else if (!stanze && !avvisoVivo) { dici("Internet non risponde. Controlla la connessione e riprova.", true); senzaRete = true; }
+  }
+  disegna(); rileggi(); s.ogni(RILEGGI_MS, rileggi);
   // Il cursore va da solo sul nome solo se manca, e mai sul telefono (salirebbe la tastiera).
   try { if (!campoNome.value && matchMedia("(pointer: fine)").matches) campoNome.focus(); } catch (e) { /* niente */ }
 
+  const libero = () => { occupata = false; scelta = 0; disegna(); rileggi(); };
   return {
-    stato(testo) { if (!s.aperta) return; if (testo) attendi(testo); else { occupata = false; accendi(); dici("", false); } },
-    errore(testo) { if (!s.aperta) return; occupata = false; accendi(); dici(ERRORI[testo] || testo || "Qualcosa è andato storto. Riprova.", true); },
+    stato(testo) { if (!s.aperta) return; if (testo) attendi(testo); else { libero(); dici("", false); } },
+    errore(testo) { if (!s.aperta) return; libero(); dici(ERRORI[testo] || testo || "Qualcosa è andato storto. Riprova.", true); },
     chiudi: s.chiudi,
   };
 }
@@ -476,19 +497,19 @@ export function apriSala({ contrade = [], padrone = false, onScegli, onParti, on
   const collegato = (g) => g.collegato !== false;
 
   const sala = el("div", "stz-sala"), sinistra = el("div"), griglia = el("div", "stz-griglia");
-  // Il codice e' il PRIMO tasto della sala: a chi e' ospite INVIO copia il codice
+  // Il numero e' il PRIMO tasto della sala: a chi e' ospite INVIO copia l'invito
   // e basta (non ha un tasto principale), invece di farlo uscire.
   const lettere = el("b"), sottoCodice = el("small");
   const bCodice = tasto("stz-codice", null, async () => {
     if (!codiceOra) return;
-    const ok = await copia(codiceOra);
+    const ok = await copia(`Palio con gli amici: ti aspetto nella stanza ${codiceOra}. ${location.origin}${location.pathname}`);
     if (!s.aperta) return;
-    scrivi(sottoCodice, ok ? "Copiato!" : "Dettalo a voce: qui non si copia");
+    scrivi(sottoCodice, ok ? "Copiato!" : "Dillo a voce: qui non si copia");
     clearTimeout(orologioCopia);
-    orologioCopia = s.dopo(1800, () => scrivi(sottoCodice, "Codice · tocca per copiarlo"));
+    orologioCopia = s.dopo(1800, () => scrivi(sottoCodice, "Stanza · tocca per copiare l'invito"));
   });
   bCodice.append(lettere, sottoCodice);
-  scrivi(lettere, "····"); scrivi(sottoCodice, "Preparo il codice…");
+  scrivi(lettere, "·"); scrivi(sottoCodice, "Apro la stanza…");
   sinistra.appendChild(bCodice);
   if (padrone) sinistra.appendChild(el("p", "stz-nota", "Tieni questa pagina aperta e in primo piano: il palio gira sul tuo dispositivo."));
   const posti = el("div", "stz-posti");
@@ -543,7 +564,7 @@ export function apriSala({ contrade = [], padrone = false, onScegli, onParti, on
   // "" = si puo' partire: almeno in due collegati, e tutti con la Contrada.
   function cosaManca() {
     const qui = giocatori.filter(collegato);
-    if (qui.length < 2) return "Detta il codice ai tuoi amici: ne serve almeno uno.";
+    if (qui.length < 2) return `Sei nella stanza ${codiceOra || "·"}: aspetta che entri almeno un altro.`;
     const senza = qui.filter((g) => !g.contrada);
     if (!senza.length) return "";
     if (senza.some((g) => g.io)) return "Scegli la tua Contrada.";
@@ -595,8 +616,8 @@ export function apriSala({ contrade = [], padrone = false, onScegli, onParti, on
       if (!s.aperta || !dati) return;
       if (dati.codice !== undefined && dati.codice !== codiceOra) {
         codiceOra = String(dati.codice || "");
-        scrivi(lettere, codiceOra || "····");
-        scrivi(sottoCodice, codiceOra ? "Codice · tocca per copiarlo" : "Preparo il codice…");
+        scrivi(lettere, codiceOra || "·");
+        scrivi(sottoCodice, codiceOra ? "Stanza · tocca per copiare l'invito" : "Apro la stanza…");
       }
       if (Array.isArray(dati.giocatori)) {
         giocatori = dati.giocatori.map((g) => ({ ...g, nome: pulisciNome(g.nome) || "Amico" }));

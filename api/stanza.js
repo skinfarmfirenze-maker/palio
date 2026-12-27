@@ -3,15 +3,24 @@
 // questo server passano solo le due "lettere di presentazione" (sdp) di ogni amico.
 // Store: stesso Redis REST di api/account.js, tutto con scadenza.
 //
+// Le stanze sono OTTO, numerate da 1 a 8 e uguali per tutti (Simone 27/12): `codice`
+// e' il numero. Chi arriva per primo la apre, gli altri ci entrano.
+//
+// GET  → { ok:true, stanze:[{ n, stato, nome?, giocatori? }] }: chi c'e' in ognuna. stato =
+//        "libera" | "attesa" (in sala) | "fasi" (prima della mossa) | "corsa". Passa dalla
+//        cache di Vercel (2 s): cento persone che guardano costano come una.
 // Azioni (POST con body JSON { azione: ... }), risposta { ok:true, ... } o { ok:false, errore }:
-//   · apri     {}                                  → { codice, gettone }
+//   · apri     { codice, gettone, info? }          → { codice } oppure errore "occupata"
+//              (il gettone lo sceglie chi apre: se la risposta si perde puo' richiedere)
 //   · offri    { codice, id, nome, sdp, giro? }    → l'ospite lascia la sua offerta
-//   · ritira   { codice, gettone, rinnova? }       → { offerte:[{ id, nome, sdp, giro }] } (solo il padrone)
+//   · ritira   { codice, gettone, rinnova?, info? } → { offerte:[{ id, nome, sdp, giro }] } (solo il padrone)
 //   · rispondi { codice, gettone, id, sdp, giro? } → risposta per l'ospite (oppure rifiuto:"piena" al posto di sdp)
 //   · risposta { codice, id, giro? }               → { sdp } oppure { rifiuto } oppure { attesa:true }
 //   · chiudi   { codice, gettone }
 // `giro` è l'etichetta di UN tentativo: chi ricarica la pagina o si ricollega non
 // deve ricevere la risposta destinata al tentativo di prima (non funzionerebbe).
+//
+// `info` = { nome, giocatori, stato }: quello che si legge nell'elenco.
 //
 // Il gettone non si salva mai in chiaro (solo il suo hash) e sdp e gettoni non
 // finiscono mai nei log.
@@ -21,16 +30,18 @@ const crypto = require("crypto");
 const REDIS_URL = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
 const REDIS_TOKEN = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
 
-const VITA_STANZA = 3 * 60 * 60;   // la stanza vive 3 ore, rinnovate da "ritira"
+// Otto stanze per tutti: se chi l'ha aperta sparisce (telefono spento, pagina bloccata)
+// la stanza si libera in 2 minuti. Chi e' vivo rinnova ogni 40 s con "ritira".
+const VITA_STANZA = 120;
+const STANZE = ["1", "2", "3", "4", "5", "6", "7", "8"];
 const VITA_OFFERTA = 120;          // l'ospite aspetta al massimo 45 s: oltre e' roba vecchia
 const OFFERTA_FRESCA = 60 * 1000;
 const VITA_RISPOSTA = 120;
 const SDP_MAX = 12 * 1024;
 const CODA_MAX = 40;
-// Niente vocali (cosi' non escono parole, tantomeno parolacce) e niente lettere che si confondono.
-const LETTERE = "BCDFGHJKLMNPRSTVWXZ";
 
 const kStanza = (c) => `palio:stanza:${c}`;                       // hash del gettone
+const kInfo = (c) => `palio:stanza:${c}:info`;                    // cosa si legge nell'elenco
 const kOfferte = (c) => `palio:stanza:${c}:offerte`;              // LISTA di offerte
 const kRisposta = (c, id, giro) => `palio:stanza:${c}:r:${id}:${giro}`;
 
@@ -70,9 +81,12 @@ function gettoneGiusto(gettone, salvato) {
 }
 
 // ── PULIZIA DI QUELLO CHE ARRIVA ─────────────────────────────────────────────
-function codiceDi(b) {
-  const c = String(b.codice || "").toUpperCase().replace(/[^A-Z]/g, "");
-  return c.length === 4 ? c : null;
+const codiceDi = (b) => (STANZE.includes(String(b.codice)) ? String(b.codice) : null);
+function infoDi(b) {
+  const i = b.info;
+  if (!i || typeof i !== "object") return null;
+  const g = Math.round(Number(i.giocatori));
+  return JSON.stringify({ nome: nomeDi(i), giocatori: g >= 1 && g <= 8 ? g : 1, stato: ["attesa", "fasi", "corsa"].includes(i.stato) ? i.stato : "attesa" });
 }
 const idDi = (b) => (typeof b.id === "string" && /^[A-Za-z0-9_-]{4,40}$/.test(b.id) ? b.id : null);
 const giroDi = (b) => (typeof b.giro === "string" && /^[A-Za-z0-9]{1,16}$/.test(b.giro) ? b.giro : "0");
@@ -113,16 +127,29 @@ async function soloPadrone(b, codice, ip, res) {
 }
 
 // ── AZIONI ───────────────────────────────────────────────────────────────────
-async function apri(ip, res) {
+async function apri(b, codice, ip, res) {
+  if (!codice || typeof b.gettone !== "string" || !/^[a-f0-9]{48}$/.test(b.gettone)) return no(res, 400, "dati-non-validi");
   if ((await segnaTentativo(kAperture(ip))) > MAX_APERTURE) return no(res, 429, "troppi-tentativi");
-  const gettone = crypto.randomBytes(24).toString("hex");
-  for (let i = 0; i < 6; i += 1) {
-    let codice = "";
-    for (let k = 0; k < 4; k += 1) codice += LETTERE[crypto.randomInt(LETTERE.length)];
-    const out = await redisPipeline([["SET", kStanza(codice), impronta(gettone), "EX", VITA_STANZA, "NX"]]);
-    if (out[0] && out[0].result === "OK") return si(res, { codice, gettone });
-  }
-  return no(res, 503, "riprova");
+  // Una stanza sola per tutti: la prende chi arriva primo (NX). Il GET dice di chi e' adesso:
+  // se il gettone e' il mio e' una domanda ripetuta, o sono io che la riprendo.
+  const out = await redisPipeline([["SET", kStanza(codice), impronta(b.gettone), "EX", VITA_STANZA, "NX"], ["GET", kStanza(codice)]]);
+  const diChi = out[1] && out[1].result;
+  if (!(out[0] && out[0].result === "OK") && !gettoneGiusto(b.gettone, diChi)) return diChi ? no(res, 409, "occupata") : no(res, 503, "riprova");
+  await redisPipeline([["SET", kInfo(codice), infoDi(b) || infoDi({ info: {} }), "EX", VITA_STANZA]]);
+  return si(res, { codice });
+}
+
+async function elenco(res) {
+  const out = await redisPipeline([["MGET", ...STANZE.map(kStanza), ...STANZE.map(kInfo)]]);
+  const v = out[0] && out[0].result;
+  if (!Array.isArray(v)) return no(res, 503, "riprova");
+  res.setHeader("Cache-Control", "public, max-age=0, s-maxage=2, stale-while-revalidate=4");
+  return si(res, { stanze: STANZE.map((c, i) => {
+    if (!v[i]) return { n: Number(c), stato: "libera" };
+    let d = null;
+    try { d = JSON.parse(v[i + STANZE.length]); } catch (e) { d = null; }
+    return { n: Number(c), stato: (d && d.stato) || "attesa", nome: (d && d.nome) || "", giocatori: (d && d.giocatori) || 1 };
+  }) });
 }
 
 async function offri(b, codice, ip, res) {
@@ -143,9 +170,12 @@ async function offri(b, codice, ip, res) {
 async function ritira(b, codice, ip, res) {
   if (!(await soloPadrone(b, codice, ip, res))) return undefined;
   const cmds = [["LPOP", kOfferte(codice), CODA_MAX]];
-  // Il gioco chiede ogni pochi secondi: con rinnova:false risparmia un comando
-  // quando ha gia' rinnovato da poco.
+  // Il gioco chiede ogni pochi secondi: con rinnova:false risparmia due comandi
+  // quando ha gia' rinnovato da poco. Se e' cambiato chi c'e' dentro manda info.
+  const info = infoDi(b);
   if (b.rinnova !== false) cmds.push(["EXPIRE", kStanza(codice), VITA_STANZA]);
+  if (info) cmds.push(["SET", kInfo(codice), info, "EX", VITA_STANZA]);
+  else if (b.rinnova !== false) cmds.push(["EXPIRE", kInfo(codice), VITA_STANZA]);
   const out = await redisPipeline(cmds);
   const righe = out[0] && out[0].result;
   const perId = new Map();   // di ogni ospite conta solo l'ultima offerta
@@ -180,13 +210,16 @@ async function risposta(b, codice, res) {
 
 async function chiudi(b, codice, ip, res) {
   if (!(await soloPadrone(b, codice, ip, res))) return undefined;
-  await redisPipeline([["DEL", kStanza(codice), kOfferte(codice)]]);
+  await redisPipeline([["DEL", kStanza(codice), kInfo(codice), kOfferte(codice)]]);
   return si(res, {});
 }
 
 module.exports = async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   if (!REDIS_URL || !REDIS_TOKEN) return no(res, 503, "no-store");
+  if (req.method === "GET") {
+    try { return await elenco(res); } catch (e) { console.error("[stanza] errore elenco", e && e.message); return no(res, 500, "server"); }
+  }
   if (req.method !== "POST") return no(res, 405, "metodo");
 
   let b = req.body;
@@ -195,7 +228,7 @@ module.exports = async (req, res) => {
   const ip = ipDi(req), codice = codiceDi(b);
 
   try {
-    if (b.azione === "apri") return await apri(ip, res);
+    if (b.azione === "apri") return await apri(b, codice, ip, res);
     if (b.azione === "offri") return await offri(b, codice, ip, res);
     if (b.azione === "ritira") return await ritira(b, codice, ip, res);
     if (b.azione === "rispondi") return await rispondi(b, codice, ip, res);
