@@ -211,9 +211,11 @@ const MOSSA_CAMPAGNA_MIN = 600, MOSSA_CAMPAGNA_MIN_ALTO = 1200;
 const MOSSA_CAMPAGNA_FORZA = 1770, MOSSA_CAMPAGNA_TETTO = 1790;
 const MOSSA_MIN_QUOTA = 0.6;
 function mossaDiCampagna() { return !!(state.campaign && state.campaign.active && !state.campaign.quick); }
-// Palio con gli amici: 10 minuti al massimo, 6 al minimo (Simone 24/12). A 9:30 si forza col campo
-// schierato, a 9:50 comunque: un amico fermo nel posto sbagliato non può tenere tutti lì.
-const STANZA_MOSSA_MIN = 360, STANZA_MOSSA_MAX = 570, STANZA_MOSSA_TETTO = 590;
+// Palio con gli amici (Simone 28/12): si parte dal 3° minuto in poi, ma solo con TUTTE e nove ai
+// canapi, anche quelle dei giocatori. A 9:30 il tempo è scaduto: il Mossiere le mette lui alle
+// loro poste (tempoScadutoStanza) e dopo 3 secondi è il via.
+const STANZA_MOSSA_MIN = 180, STANZA_MOSSA_MAX = 570, STANZA_VIA_FORZATO = 3, STANZA_LANCIO = 1.1;
+function viaForzatoStanza() { return !!state.stanza && (state.forcedStartWindow || 0) > 0; }
 function mossaMinEff() {
   if (state.stanza) return STANZA_MOSSA_MIN;
   if (mossaDiCampagna()) return state.mossaMinCamp || MOSSA_CAMPAGNA_MIN;
@@ -5110,6 +5112,10 @@ function pollGamepad() {
       if (pl) tiraNerbata(pl, (r1Now && !g.prevR1) ? 1 : -1, state.mode === "mossa" ? "mossa" : "race");
     }
   }
+  // TRIANGOLO (buttons[3]) = FIANCA, come la F: dal 28/12 è l'unico modo di fiancare.
+  const triNow = !!(gp.buttons[3] && gp.buttons[3].pressed);
+  if (triNow && !g.prevTri && inRace) premiFianca();
+  g.prevTri = triNow;
   // D-PAD durante la MOSSA: offerte rapide all'asta della rincorsa, senza mouse.
   //   ←  prima offerta (la più bassa)   ↑  offerta centrale   →  terza (la più alta)
   if (state.mode === "mossa") {
@@ -10047,6 +10053,29 @@ function provaSchieraTutti(order) {
   }
   state.provaT = 0;   // da qui contano i 10 secondi
 }
+// PALIO CON GLI AMICI, TEMPO SCADUTO (Simone 28/12: «me li allinei ai canapi forzatamente e in 3
+// secondi fai partire»): tutte alle loro poste, dritte e ferme, anche chi non era mai entrata; la
+// rincorsa dietro il verrocchino. Per 3 secondi nessuno le muove, poi la rincorsa entra.
+function tempoScadutoStanza() {
+  provaSchieraTutti(state.callOrder || []);
+  const rin = state.horses.find((h) => h.isRincorsa);
+  if (rin) { rin.lane = rin.mossaLane = rin.aiLaneR = RINCORSA_LANE; rin.fiancaF = false; }
+  state.horses.forEach((h) => {
+    h.mossaTurn = 0; h.shoveDir = 0; h.laneVelocity = 0; h.canapeStop = false; h.behaviorState = "idle"; h.blockingRincorsa = false;
+    h.nervBackState = null; h.nervBackTimer = 0; h.turnsSpin = false; h.turnsTimer = 0; h.nerbLock = 0; h.recallTimer = 0;
+    h.capLeft = 0; h.capVP = 0; h.capVL = 0; h.capTurn = 0; h.capOffP = 0; h.capOffL = 0;
+    h.fPremuto = null; h.fChiamata = false; h.scattoT = 0; h.fiancaPremeTra = 0;
+    azzeraReazione(h);
+    placeHorse(h, 0);
+  });
+  state.forzaCanape = null; state.rincorsaFiancaAt = null; state.chiamataA5 = false;
+  state.mossaFalsaCooldown = 0;
+  state.forcedCanapeCd = STANZA_VIA_FORZATO + 1;   // in questi 3 secondi il canape non si forza
+  state.mossaPhase = "tension"; state.canapiSettledSince = null; state.chaosTimer = 0;
+  state.forcedStartWindow = STANZA_VIA_FORZATO;
+  state.messageTimer = 0;
+  showMessage("Tempo scaduto: si parte fra 3 secondi!", 2.8, "good");
+}
 // PROVA DIRETTA: a ogni Contrada un BONO diverso (dal roster dell'epoca attiva,
 // con le sue statistiche) e un fantino, senza Tratta né scelta del fantino.
 function preparaProvaDiretta() {
@@ -10579,7 +10608,7 @@ function startMossa(fromTratta = false) {
   state.tuttiFuoriMax = rTF < 0.4 ? 1 : (rTF < 0.75 ? 2 : 3);
   state.forcedStartWindow = 0;                     // finestra forzata dei 5 minuti
   state.rincorsaFiancaAt = null; state.forzaCanape = null;   // FIANCA: da capo
-  state.horses.forEach((h) => { h.fPremuto = null; h.fChiamata = false; h.balzoT = 0; });
+  state.horses.forEach((h) => { h.fPremuto = null; h.fChiamata = false; h.fiancaF = false; h.balzoT = 0; });
   state.chaosTimer = 0;
   state.recallCount = 0;                            // richiami singoli (2° → tutti fuori)
   state.recallCd = 0;
@@ -10771,13 +10800,15 @@ function premiFianca(cavallo) {
   if (state.mode === "mossa") {
     if (state.falseStartRunning) return;
     if (p.isRincorsa) {            // la rincorsa FIANCA: si lancia
+      if (!p.revealed) return;     // è ancora nel tondino e non sa di esserlo
       p.speedSetting = ANDATURA_MAX;
+      p.fiancaF = true;            // senza la F il canapo posteriore non lo passa (Simone 28/12)
       if (state.rincorsaFiancaAt == null) state.rincorsaFiancaAt = now;
       showMessage("Fianca!", 0.9, "good");
       return;
     }
     if (!p.called || p.entering || p.fPremuto != null) return;
-    if (giocatoreHaLaMossa(p)) {        // la mossa è tua: F = parti a 5 (Simone 12/11), non si forza
+    if (giocatoreHaLaMossa(p)) {        // la mossa è tua: la F dà il via (Simone 12/11), non si forza
       p.speedSetting = ANDATURA_MAX;    // la partenza a chiamata la dà il ramo dei canapi
       p.fChiamata = true;               // al via parte come chi ha fiancato bene
       return;
@@ -10862,7 +10893,7 @@ function fiancaAlVia() {
   state.horses.forEach((h) => {
     if (h.isRincorsa) return;
     if (h.fPremuto != null) { h.fPremuto = null; applicaFianca(h, "perfetta"); return; }
-    // MOSSA COMPRATA: chi parte a chiamata (a 5 o con F) dà lui il via, quindi parte
+    // MOSSA COMPRATA: chi parte a chiamata (con la F) dà lui il via, quindi parte
     // come chi ha fiancato bene (chiamataNoStaminaT lo mette releaseRace un attimo prima).
     if (isHuman(h) && (h.fChiamata || (h.chiamataNoStaminaT || 0) > 0)) { h.fChiamata = false; applicaFianca(h, "perfetta"); return; }
     if (isHuman(h)) return;   // il giocatore senza pressione: niente (può ancora premere entro 1,2 s: +5%)
@@ -11215,11 +11246,16 @@ const MOSSA_BACK_MAX = 1.9;
 // Oltre quanto una Contrada è "proprio dietro" al gruppo → fila non allineata.
 const MOSSA_ALIGN_GAP = 2.6;
 
+function filaDaSchierare() {
+  return state.stanza ? state.horses.filter((h) => !h.isRincorsa) : (state.callOrder || []).filter((h) => !isHuman(h));
+}
 function isMossaAligned() {
   // Il GIOCATORE non conta per la validità: se la rincorsa parte mentre TU sei
   // fuori posizione è comunque mossa VALIDA (parti male, ma non è falsa). Conta
   // l'allineamento delle AI schierate.
-  const line = (state.callOrder || []).filter((h) => !isHuman(h));
+  // Con gli amici invece contano TUTTE: in otto si guardavano solo le due del computer, e la
+  // corsa partiva con quattro Contrade ancora fuori (Simone 28/12).
+  const line = filaDaSchierare();
   if (!line.length) return true;
   if (line.some((h) => !h.called || h.entering)) return false; // qualcuno non ancora dentro
   // Conta SOLO la posizione longitudinale (l'ORIENTAMENTO non conta: una girata ma
@@ -11257,7 +11293,7 @@ function nomeConArticolo(h) {
 // colpevole. Chiamata NEL MOMENTO del trigger (dopo, le posizioni sono già
 // cambiate dal galoppo del falso avvio).
 function motivoMossaFalsa() {
-  const line = (state.callOrder || []).filter((h) => !isHuman(h));
+  const line = filaDaSchierare();
   if (!line.length) return "la fila non era pronta";
   const fuori = line.find((h) => !h.called || h.entering);
   if (fuori) return `${nomeConArticolo(fuori)} non era ancora al canapo`;
@@ -11333,7 +11369,7 @@ function triggerMossaFalsa(motivo) {
   state.falseStartCount = (state.falseStartCount || 0) + 1;
   state.falseStartRunning = true;
   state.rincorsaFiancaAt = null; state.forzaCanape = null;   // FIANCA: si riparte da capo
-  state.horses.forEach((h) => { h.fiancaAI = undefined; h.fiancaPremeTra = 0; h.scattoT = 0; h.fPremuto = null; h.fChiamata = false; h.balzoT = 0; });
+  state.horses.forEach((h) => { h.fiancaAI = undefined; h.fiancaPremeTra = 0; h.scattoT = 0; h.fPremuto = null; h.fChiamata = false; h.fiancaF = false; h.balzoT = 0; });
   state.falseStartTimer = 0;
   state.falseStartMortarettoDone = false;
   state.falsaMotivo = motivo || motivoMossaFalsa();
@@ -11615,6 +11651,8 @@ function updateMossa(dt, time) {
     if (r && r.progress > MOSSA_BACK_LIMIT - 0.5) { r.progress = MOSSA_BACK_LIMIT - 0.5; r.mossaProgress = r.progress; }
   }
 
+  if (state.stanza && state.mossaTimer >= STANZA_MOSSA_MAX && !viaForzatoStanza()) tempoScadutoStanza();
+
   // Chiamata UNO ALLA VOLTA: il prossimo cavallo viene chiamato solo quando il
   // precedente è ENTRATO ai canapi. Ogni chiamato parte dalla zona della
   // rincorsa (dietro) ed entra fino alla sua posta.
@@ -11833,6 +11871,8 @@ function updateMossa(dt, time) {
       else tondinoBehavior(horse, dt, time);
       return;
     }
+    // Tempo scaduto con gli amici: ferme alla posta fino al via, i comandi non contano.
+    if (viaForzatoStanza()) { horse.progress = horse.mossaProgress; horse.lane = horse.mossaLane; horse.laneVelocity = 0; horse.speedLevel = 0.5; return; }
     // Appena chiamata: ENTRA dal tondino fino alla sua posta. L'ingresso NON è
     // pulito e meccanico: i reattivi entrano decisi e dritti, i restio/poco
     // stabili più lenti, un po' storti, a volte con un'impuntata iniziale.
@@ -11924,35 +11964,19 @@ function updateMossa(dt, time) {
       const across = mvX * s.normal.x + mvZ * s.normal.z;    // componente laterale
       horse.mossaProgress = clamp(horse.mossaProgress + along, MOSSA_BACK_LIMIT, MOSSA_FRONT_LIMIT);
       horse.mossaLane = clamp(horse.mossaLane + across, MOSSA_LANE_OUT, MOSSA_LANE_IN);
-      // ── ADDOSSO AL CANAPE: spingi in avanti (andatura ≥3) contro il canapo
-      // frontale. A 3-4 ti FERMI (niente sgambettìo sul posto); a 5 lo FORZI →
-      // "…ha forzato il canape" e le Contrade partono con MOSSA FALSA.
-      horse.canapeStop = false;
-      if (horse.mossaProgress > MOSSA_MURO_CANAPO - 0.4 && andatura >= 3) {
-        // MOSSA COMPRATA ALL'ASTA: qui il 5 NON è forzare il canape, è la partenza
-        // a chiamata. Gliel'abbiamo appena promesso col cartello ("parti a 5 quando
-        // vuoi") e prima di questa riga quella promessa era una trappola: partiva a
-        // 5 e si beccava la mossa falsa per averlo fatto. Adesso la rincorsa gli dà
-        // la mossa e parte INSIEME a lui. Se la rincorsa non è ancora pronta il
-        // giocatore si limita a stare addosso al canape, senza penalità.
-        if (giocatoreHaLaMossa(horse)) {
-          const rin = state.horses.find((h) => h.isRincorsa);
-          if (andatura >= ANDATURA_MAX && rin && rincorsaPronta()) {
-            state.chiamataA5 = true;      // 0 stamina per i primi 2s (partenza a chiamata)
-            rin.wantsToEnter = true;      // la rincorsa entra: la mossa è VALIDA
-          } else {
-            horse.canapeStop = true;      // aspetta che la rincorsa sia pronta
-          }
-        } else if (andatura >= ANDATURA_MAX) {
-          if ((state.mossaFalsaCooldown || 0) <= 0 && (state.forcedCanapeCd || 0) <= 0) {
-            state.forcedCanapeCd = 6;
-            // (niente scritta "ha forzato il canape": lo si vede dal canape che si tende)
-            triggerMossaFalsa(`${nomeConArticolo(horse)} ha forzato il canape`);
-            if (state.falseStartRunning) fiatoCanapeForzato(horse);   // −10 di fiato a chi l'ha forzato
-            return;
-          }
-        } else {
-          horse.canapeStop = true;   // fermo contro il canape (animazione placata sotto)
+      // ── ADDOSSO AL CANAPE: con l'andatura da 3 a 5 ti FERMI contro il canapo frontale
+      // (niente sgambettìo sul posto). SI FIANCA SOLO CON LA F (Simone 28/12: «rimuovi che si può
+      // fiancare con 5»): il 5 è solo l'andatura con cui si parte, non dà il via e non forza più il canape.
+      if (andatura < ANDATURA_MAX) horse.fChiamata = false;       // hai rallentato: ci hai ripensato
+      horse.canapeStop = horse.mossaProgress > MOSSA_MURO_CANAPO - 0.4 && andatura >= 3;
+      // MOSSA COMPRATA ALL'ASTA: hai premuto F, la rincorsa ti dà la mossa e parte INSIEME a te.
+      // Se non è ancora pronta stai addosso al canape, senza penalità.
+      if (horse.canapeStop && horse.fChiamata && giocatoreHaLaMossa(horse)) {
+        const rin = state.horses.find((h) => h.isRincorsa);
+        if (rin && rincorsaPronta()) {
+          horse.canapeStop = false;
+          state.chiamataA5 = true;      // 0 stamina per i primi 2s (partenza a chiamata)
+          rin.wantsToEnter = true;      // la rincorsa entra: la mossa è VALIDA
         }
       }
       // Spostamento LATERALE puro (Q = sinistra, P = destra): ci si fa largo
@@ -12619,7 +12643,7 @@ function updateMossa(dt, time) {
     // → MOSSA FALSA. Girata ma sulla linea = valida. Dopo 3 false si dà comunque buona.
     // Prima del minimo non c'è mossa valida (Simone 21/11), tranne nella prova diretta.
     const prestoCampagna = !state.provaDiretta && state.mossaTimer < mossaMinEff() && !((state.forcedStartWindow || 0) > 0);
-    if (!prestoCampagna && (isMossaAligned() || (state.falseStartCount || 0) >= 3 || (state.forcedStartWindow || 0) > 0 || state.provaDiretta)) {
+    if (!prestoCampagna && (isMossaAligned() || (!state.stanza && (state.falseStartCount || 0) >= 3) || (state.forcedStartWindow || 0) > 0 || state.provaDiretta)) {
       releaseRace();
     } else {
       triggerMossaFalsa();
@@ -12632,17 +12656,18 @@ function updateMossa(dt, time) {
   // sono state CHIAMATE e sono AL CANAPO (non prima: se una non è ancora chiamata
   // si aspetta). Da lì la RINCORSA ha 10 secondi per entrare, per forza: SOLO in
   // questo caso la mossa è comunque VALIDA (niente mossa falsa).
-  if (state.mossaTimer >= mossaMaxEff() && !(state.forcedStartWindow > 0) && allNineCalledAndAtCanape()) {
+  if (!state.stanza && state.mossaTimer >= mossaMaxEff() && !(state.forcedStartWindow > 0) && allNineCalledAndAtCanape()) {
     state.forcedStartWindow = 10;
     // (niente scritta sui 5 minuti scaduti: la rincorsa parte e basta)
   }
   // Campagna: tetto dei 15 minuti, anche se la fila non è schierata.
-  if (((mossaDiCampagna() && state.mossaTimer >= MOSSA_CAMPAGNA_TETTO) || (state.stanza && state.mossaTimer >= STANZA_MOSSA_TETTO)) && !(state.forcedStartWindow > 0)) {
+  // (Con gli amici ci pensa tempoScadutoStanza: prima li allinea, poi parte.)
+  if (!state.stanza && mossaDiCampagna() && state.mossaTimer >= MOSSA_CAMPAGNA_TETTO && !(state.forcedStartWindow > 0)) {
     state.forcedStartWindow = 10;
   }
   if (state.forcedStartWindow > 0) {
     state.forcedStartWindow -= dt;
-    if (rincorsa) rincorsa.wantsToEnter = true;   // spingi la rincorsa a lanciarsi
+    if (rincorsa && (!state.stanza || state.forcedStartWindow <= STANZA_LANCIO)) rincorsa.wantsToEnter = true;   // spingi la rincorsa a lanciarsi
     if (state.forcedStartWindow <= 0) {           // 10s scaduti: entra a forza e VIA (valida)
     if (rincorsa) {
       // NON si sposta di forza chi sta gia' arrivando: qui la rincorsa veniva
@@ -12698,7 +12723,7 @@ function updateRincorsa(rincorsa, dt) {
       return;
     }
   }
-  if (isHuman(rincorsa)) {
+  if (isHuman(rincorsa) && !viaForzatoStanza()) {
     // La rincorsa è guidata dalla VELOCITÀ (andatura 1..5): 1 = INDIETRO, 2 =
     // ferma, 3..5 = carica in avanti sempre più forte. M alza, Spazio/S abbassa.
     // ── MOVIMENTO LIBERO 360° (come cavolo si vuole): A/L girano il MUSO senza
@@ -12726,7 +12751,7 @@ function updateRincorsa(rincorsa, dt) {
     rincorsa.humanSteered = true;             // la corsia non viene più forzata (vedi sotto)
   } else {
     rincorsa.rincorsaThinkTimer += dt;
-    if (rincorsa.rincorsaThinkTimer > 0.6) {
+    if (rincorsa.rincorsaThinkTimer > 0.6 && !viaForzatoStanza()) {
       rincorsa.rincorsaThinkTimer = 0;
       // Non si lancia durante il posizionamento: aspetta la fase di tensione.
       if (state.mossaPhase === "tension") {
@@ -12809,7 +12834,7 @@ function updateRincorsa(rincorsa, dt) {
           state.mossaTimer >= mossaMinEff() &&
           (state.rincorsaWait || 0) >= RINCORSA_MIN_TENSION && (
             (score > threshold && isMossaAligned()) ||
-            (state.mossaTimer > mossaMaxEff() * 0.6 && !capriccioFuoriFila) // fallback: mossa lunghissima (non su un capriccio)
+            (state.mossaTimer > mossaMaxEff() * 0.6 && !capriccioFuoriFila && (!state.stanza || isMossaAligned())) // fallback: mossa lunghissima (non su un capriccio)
           )
           // ONORA L'ASTA: se qualcuno si è comprato la mossa, la rincorsa aspetta
           // il momento buono PER LUI. Dopo 2 minuti molla il vincolo, altrimenti
@@ -12834,7 +12859,7 @@ function updateRincorsa(rincorsa, dt) {
         // il controllo: allineati = mossa valida; qualcuno troppo indietro = MOSSA
         // FALSA (mortaretto + si riparte). Non a ogni frame, e non oltre 2 false.
         let fiancata = false;
-        if (rivalIsMale && !capriccioFuoriFila && fieldAssembled && (state.mossaFalsaCooldown || 0) <= 0
+        if (rivalIsMale && !capriccioFuoriFila && fieldAssembled && (!state.stanza || isMossaAligned()) && (state.mossaFalsaCooldown || 0) <= 0
             && state.mossaTimer >= mossaMinEff() && (state.rincorsaWait || 0) >= 15
             && (state.falseStartCount || 0) < 2) {
           // ~30% per DECISIONE (la rincorsa decide ogni ~0.6s): quando la rivale è
@@ -12861,7 +12886,7 @@ function updateRincorsa(rincorsa, dt) {
         }
         const rivalBloccaVia = (rivalIsBene || noMossaBene) && state.mossaTimer < mossaMaxEff();
         // ── MOSSA A CHIAMATA: se il GIOCATORE si è comprato la mossa, è schierato ai
-        // canapi e la rincorsa è in posizione per fiancare, quando porta l'andatura a 5
+        // canapi e la rincorsa è in posizione per fiancare, quando preme F
         // la rincorsa gli dà la mossa → parte LUI (senza forzare il canape, se allineato).
         let chiamataA5 = false;
         const meAsta = chiHaLaMossa();
@@ -12869,13 +12894,13 @@ function updateRincorsa(rincorsa, dt) {
         const rinReady = rincorsaPronta();
         if (ownsMossa && state.cartelloMossaFatto !== meAsta.id) {
           state.cartelloMossaFatto = meAsta.id;       // una volta per palio, non a ogni frame
-          perCavallo(meAsta, () => mostraCartello("Parti a 5 o premi F quando vuoi, la rincorsa ti darà la mossa", 2));
+          perCavallo(meAsta, () => mostraCartello("Premi F quando vuoi, la rincorsa ti darà la mossa", 2));
         }
         if (ownsMossa && rinReady) {
-          if (Math.round(meAsta.speedSetting || 1) >= ANDATURA_MAX && isMossaAligned()) {
+          if (meAsta.fChiamata && isMossaAligned()) {
             chiamataA5 = true; state.chiamataA5 = true;                       // parte a chiamata
           } else perCavallo(meAsta, () => {
-            if (state.messageTimer <= 0) showMessage("Parti a 5 o premi F · ti do la mossa!", 1.0, "good");          // spingi a 5 per partire
+            if (state.messageTimer <= 0) showMessage("Premi F · ti do la mossa!", 1.0, "good");
           });
         }
         // ── SE LA RINCORSA E' IL TUO CAVALLO, FIANCHI TU ────────────────────
@@ -12900,6 +12925,8 @@ function updateRincorsa(rincorsa, dt) {
     if (rincorsa.wantsToEnter) {
       rincorsa.rincorsaSpeed = clamp(rincorsa.rincorsaSpeed + dt * 6.0, 0, 7.8);
       rincorsa.mossaSubState = "charging";
+    } else if (viaForzatoStanza()) {
+      rincorsa.rincorsaSpeed = 0;               // tempo scaduto: ferma dietro il verrocchino, si lancia per il via
     } else {
       // Si posiziona indietro per prendere la rincorsa.
       const idealRunup = RINCORSA_START_PROGRESS - 1.5 - rincorsa.aggression * 1.6;
@@ -12970,7 +12997,7 @@ function updateRincorsa(rincorsa, dt) {
   // stessi tempi e forze per calma dei cavalli ai canapi. Non mentre CARICA: il
   // lancio non si tocca. Giocatore: lo strattone si somma ai comandi e lo
   // correggi tu. AI: scarti che il fantino recupera piano (come ai canapi).
-  if (rincorsa.mossaSubState !== "charging" && !rincorsa.wantsToEnter) {
+  if (rincorsa.mossaSubState !== "charging" && !rincorsa.wantsToEnter && !viaForzatoStanza()) {
     const forza = capriccioTick(rincorsa, dt);
     const outerR = -(mossaOuterEdge() - 0.8);
     if (isHuman(rincorsa)) {
@@ -13000,11 +13027,25 @@ function updateRincorsa(rincorsa, dt) {
       if (rincorsa.capOffL) rincorsa.lane = clamp(rincorsa.lane + rincorsa.capOffL, -(mossaOuterEdge() - 0.8), MOSSA_LANE_IN);
     }
   }
+  // SI FIANCA SOLO CON LA F (Simone 28/12): senza averla premuta la rincorsa di un giocatore si
+  // ferma al canapo posteriore, a qualunque andatura. Se rallenta sotto il 3 deve ripremerla.
+  if (isHuman(rincorsa) && !viaForzatoStanza()) {
+    const spinge = Math.round(rincorsa.speedSetting || 2) >= 3;
+    if (!spinge) rincorsa.fiancaF = false;
+    rincorsa.avvisoF = Math.max(0, (rincorsa.avvisoF || 0) - dt);
+    if (!rincorsa.fiancaF && rincorsa.progress > MOSSA_BACK_LIMIT - 0.3) {
+      rincorsa.progress = MOSSA_BACK_LIMIT - 0.3; rincorsa.rincorsaSpeed = 0;
+      if (spinge && rincorsa.avvisoF <= 0) {
+        rincorsa.avvisoF = 3;
+        perCavallo(rincorsa, () => { if (state.messageTimer <= 0) showMessage("Premi F per fiancare", 1.4, "good"); });
+      }
+    }
+  }
   if (isHuman(rincorsa)) rincorsa.mossaLane = rincorsa.lane;
-  // FIANCA: l'istante in cui la rincorsa si lancia (AI che decide di entrare, o
-  // rincorsa umana che carica forte) apre la finestra della F per chi è ai canapi.
+  // FIANCA: l'istante in cui la rincorsa si lancia (AI che decide di entrare; quella di un
+  // giocatore lo segna premiFianca) apre la finestra della F per chi è ai canapi.
   if (state.mode === "mossa" && state.rincorsaFiancaAt == null && !state.falseStartRunning
-      && (rincorsa.wantsToEnter || (isHuman(rincorsa) && (rincorsa.rincorsaSpeed || 0) > 3))) {
+      && rincorsa.wantsToEnter) {
     state.rincorsaFiancaAt = performance.now() / 1000;
     fiancaRincorsaPartita();
   }
@@ -13100,7 +13141,7 @@ function updateRincorsaWatcher(rincorsa) {
     statusText = "Aspetta…";         statusCls = "";
   } else if (giocatoreHaLaMossa()) {
     // Comprata la mossa: qui non serve dire "osserva", serve dirgli COSA FARE.
-    statusText = "Parti a 5 o premi F quando vuoi, la rincorsa ti darà la mossa"; statusCls = "good";
+    statusText = "Premi F quando vuoi, la rincorsa ti darà la mossa"; statusCls = "good";
   } else {
     statusText = "Osserva la mossa"; statusCls = "";
   }
@@ -13113,7 +13154,7 @@ function updateRincorsaWatcher(rincorsa) {
 }
 
 // Il giocatore si è aggiudicato la mossa all'asta ed è fermo ai canapi: la
-// rincorsa gliela darà appena spinge a 5. Serve alla logica della rincorsa e alle
+// rincorsa gliela darà appena preme F. Serve alla logica della rincorsa e alle
 // due scritte che glielo dicono (la riga della mini-cam e il cartello centrale).
 // Tutte le Contrade chiamate sono entrate e sono ferme ai canapi.
 function campoSchierato() {
@@ -13124,7 +13165,7 @@ function campoSchierato() {
 // la rincorsa ha aspettato abbastanza.
 function rincorsaPronta() {
   return campoSchierato() && state.mossaTimer >= mossaMinEff()
-    && (state.rincorsaWait || 0) >= 15;
+    && (state.rincorsaWait || 0) >= 15 && (!state.stanza || isMossaAligned());
 }
 function giocatoreHaLaMossa(me = getPlayer()) {
   return !!(state.asta && me && !me.isRincorsa && me.called && !me.entering
@@ -13135,7 +13176,7 @@ function chiHaLaMossa() {
   const A = state.stanza && state.asta;
   return (A && state.horses.find((h) => h.id === A.bestBidder && diGiocatore(h) && !h.staccato)) || getPlayer();
 }
-// …e la rincorsa può essere uno di loro: allora entra quando vuole lui, niente «parti a 5».
+// …e la rincorsa può essere uno di loro: allora entra quando vuole lui, niente «premi F».
 function rincorsaDiAmico() {
   if (!state.stanza) return false;
   return !!(state.asta && state.asta.umana) || isHuman(state.horses.find((h) => h.isRincorsa));
@@ -13174,7 +13215,7 @@ function updateRincorsaHud(rincorsa) {
   const canEnter = state.mossaPhase === "tension"
     && state.mossaTimer >= mossaMinEff()
     && (state.rincorsaWait || 0) >= RINCORSA_MIN_TENSION  // attesa cumulativa della rincorsa
-    && score >= 0.38;
+    && score >= 0.38 && (!state.stanza || isMossaAligned());
   const statusEl = document.getElementById("rincorsaStatus");
   if (statusEl) {
     statusEl.textContent = canEnter ? "PUÒ ENTRARE" : "ASPETTA";
@@ -13382,20 +13423,6 @@ function tiraNerbata(attacker, side, phase, forcedTarget = null) {
 }
 // Moltiplicatore di velocità per chi è stato nerbato in gara.
 function nerbSlowMult(h) { return (h.nerbSlowT || 0) > 0 ? (1 - NERBATA_SLOW) : 1; }
-
-// AI CANAPI: se il GIOCATORE tiene andatura 5, avvisa che rischia di forzare il
-// canape (mossa falsa). Throttle: non più di una volta ogni 4s.
-function maybeCanapiForceWarning(dt) {
-  if (state.mode !== "mossa") { state.canapiWarnCd = 0; return; }
-  const pl = getPlayer();
-  if (!pl || pl.finishTime || pl.scosso || pl.caduto) return;
-  state.canapiWarnCd = Math.max(0, (state.canapiWarnCd || 0) - dt);
-  const spd = clamp(Math.round(pl.speedSetting || 1), 1, 5);
-  if (spd >= 5 && state.canapiWarnCd <= 0 && state.messageTimer <= 0) {
-    showMessage("Se vai troppo forte forzi il canape!", 1.6, "danger");
-    state.canapiWarnCd = 4;
-  }
-}
 
 // Distanza fra due poste consecutive ai canapi (lineLanes): 1.90. Il tetto deve
 // restare SOTTO questo valore, altrimenti due vicini fermi alle proprie poste
@@ -19260,7 +19287,6 @@ function update(dt, time) {
   refreshSpectateSkipBtn(); // "Salta all'avvio" solo mentre assisti alla mossa della rivale
   if (ui.touchControls) ui.touchControls.classList.toggle("race-mode", state.mode === "race");   // in corsa: via lo scorrimento laterale
   updateFallenRiders(dt);   // fantini caduti a terra (animazione + sparizione a 15s)
-  maybeCanapiForceWarning(dt);   // avviso "forzi il canape" se tieni andatura 5 alla mossa
   if (state.mode === "estrazione") {
     updateEstrazione(dt, time);   // gestisce anche la propria camera
     updateAudio(dt);
@@ -19375,12 +19401,61 @@ function renderRincorsaMiniCam() {
   renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
 }
 
+// TARGHETTE COI NOMI (Simone 28/12: «solo ai canapi metti sopra le teste le targhette dei nomi
+// giocatori volanti sospese, non scrivere sopra i bot»). Una per cavallo guidato da una persona
+// collegata; spariscono al via. Chi è vicino sta su due altezze, se no i nomi si coprono.
+const targhette = [];
+function disegnaTarghetta(T, nome, colore) {
+  const g = T.tela.getContext("2d"), H = T.tela.height;
+  T.nome = nome; T.colore = colore;
+  g.clearRect(0, 0, T.tela.width, H);
+  g.font = "800 50px system-ui, -apple-system, 'Segoe UI', sans-serif";
+  const W = Math.min(T.tela.width - 8, Math.ceil(g.measureText(nome).width) + 56), x = (T.tela.width - W) / 2;
+  roundRectPath(g, x, 6, W, H - 12, 22);
+  g.fillStyle = "rgba(18,13,8,.86)"; g.fill();
+  g.lineWidth = 7; g.strokeStyle = colore; g.stroke();
+  g.fillStyle = "#fff6e1"; g.textAlign = "center"; g.textBaseline = "middle";
+  g.fillText(nome, T.tela.width / 2, H / 2 + 3, W - 32);
+  T.sprite.material.map.needsUpdate = true;
+}
+function nuovaTarghetta() {
+  const tela = document.createElement("canvas"); tela.width = 640; tela.height = 88;
+  const map = new THREE.CanvasTexture(tela); map.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthTest: false, depthWrite: false, fog: false, toneMapped: false }));
+  sprite.renderOrder = 50; sprite.visible = false;
+  scene.add(sprite);
+  return { tela, sprite, nome: "", colore: "", su: 0 };
+}
+function aggiornaTarghette(dt, time) {
+  const S = state.stanza, attive = [];
+  if (S && S.sorte && state.mode === "mossa") {
+    state.horses.forEach((h, i) => {
+      const q = S.sorte[i];
+      if (h.group && q && q.guida && q.nome && S.giocatori.some((g) => g.id === q.guida && g.collegato !== false)) attive.push([h, i, q.nome]);
+    });
+  }
+  targhette.forEach((T, i) => { if (T && !attive.some((a) => a[1] === i)) T.sprite.visible = false; });
+  let corsia = -99, prima = 0;
+  attive.sort((a, b) => (a[0].lane || 0) - (b[0].lane || 0)).forEach(([h, i, nome]) => {
+    const T = targhette[i] || (targhette[i] = nuovaTarghetta()), colore = (h.colors && h.colors[0]) || "#f0cb35";
+    if (T.nome !== nome || T.colore !== colore) disegnaTarghetta(T, nome, colore);
+    const p = h.group.position, alto = (h.lane || 0) - corsia < 3.4 && !prima ? 0.6 : 0;
+    corsia = h.lane || 0; prima = alto;
+    T.su = T.sprite.visible ? lerp(T.su, alto, clamp(dt * 4, 0, 1)) : alto;
+    T.sprite.position.set(p.x, p.y + 3.65 + T.su + Math.sin(time * 1.6 + i) * 0.05, p.z);
+    const alt = clamp(camera.position.distanceTo(T.sprite.position) * 0.032, 0.4, 1.35);   // da lontano resta leggibile
+    T.sprite.scale.set(alt * T.tela.width / T.tela.height, alt, 1);
+    T.sprite.visible = true;
+  });
+}
+
 function frame() {
   try { teleFotogramma(); } catch (e) { /* niente */ }
   try { qualitaFotogramma(); } catch (e) { /* niente */ }
   const dt = Math.min(clock.getDelta(), 0.033);
   const time = clock.elapsedTime;
   update(dt, time);
+  aggiornaTarghette(dt, time);
   renderer.render(scene, camera);
   renderRincorsaMiniCam();
   if (state.horses.length && (state.mode === "race" || state.mode === "mossa" || state.mode === "finished")) {
@@ -20042,7 +20117,7 @@ const GAME_TIPS = [
   ["🫁", "Attenzione alla stamina dei cavalli!", "Il fiato del cavallo ti deve bastare 3 giri: non sparare tutto subito."],
   ["🌀", "Tieni la corda in curva.", "La pista interna è più corta: allargati PRIMA della curva e stringi all'apice, a sfiorare il colonnino. Chi gira largo fa più strada."],
   ["🤝", "Non saltare gli accordi.", "Come pensi di vincere il Palio se salti gli accordi con le altre contrade?"],
-  ["⚡", "Comprati la rincorsa!", "Se ti sei comprato la rincorsa puoi partire a 5 come il Tittìa!!!! Tanto ti danno la mossa."],
+  ["⚡", "Comprati la rincorsa!", "Se ti sei comprato la rincorsa premi F e parti come il Tittìa!!!! Tanto ti danno la mossa."],
 ];
 function showGameTips(onDone) {
   if (document.getElementById("gameTips")) { if (onDone) onDone(); return; }
@@ -20092,17 +20167,17 @@ function openWelcomeTutorial() {
     + `<div style="font-size:16px;font-weight:800;color:#f7edd6;margin-bottom:2px">${icon} ${title}</div>${inner}</div>`;
 
   const pc = card("💻", "PC — Tastiera",
-    row("Mossa (ai canapi)", `${kbd("A")}${kbd("L")} gira · ${kbd("M")}/${kbd("Spazio")} andatura · ${kbd("Q")}${kbd("P")} spingi di lato · ${kbd("K")}${kbd("S")} nerbata (dx/sx)`)
+    row("Mossa (ai canapi)", `${kbd("A")}${kbd("L")} gira · ${kbd("M")}/${kbd("Spazio")} andatura · ${kbd("Q")}${kbd("P")} spingi di lato · ${kbd("K")}${kbd("S")} nerbata (dx/sx) · ${kbd("F")} fianca`)
     + row("Gara", `${kbd("M")} accelera · ${kbd("Spazio")} rallenta · ${kbd("A")}${kbd("L")} sterza · ${kbd("K")}${kbd("S")} nerbata · ${kbd("C")} cambia camera`)
     + row("Menu", `${kbd("Invio")} conferma · ${kbd("↑")}${kbd("↓")} scegli`));
   const ctrl = card("🎮", "Controller",
     row("Guida", `Levetta <b>sinistra</b> = guida`)
     + row("Andatura", `${kbd("X")} marcia su / conferma · ${kbd("O")} marcia giù`)
-    + row("Ai canapi", `Levetta <b>destra</b> = spostati di lato`));
+    + row("Ai canapi", `Levetta <b>destra</b> = spostati di lato · ${kbd("△")} fianca`));
   const tel = card("📱", "Telefono / iPad (in orizzontale)",
     row("Sterzo / curva", `${kbd("◀")}${kbd("▶")} a <b>destra</b> = curva (anche in corsa)`)
     + row("Andatura", `${kbd("▲")}${kbd("▼")} a sinistra = accelera / rallenta`)
-    + row("Ai canapi", `${kbd("◀")}${kbd("▶")} a sinistra = scorri di lato (spariscono in corsa)`)
+    + row("Ai canapi", `${kbd("◀")}${kbd("▶")} a sinistra = scorri di lato (spariscono in corsa) · ${kbd("F")} fianca`)
     + row("Gara", `${kbd("NERBO")} = nerbata verso il rivale più vicino`));
 
   ov.innerHTML =
